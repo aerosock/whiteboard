@@ -1,11 +1,15 @@
 import { useRef, useEffect, forwardRef, useImperativeHandle } from "react";
-import { getStroke } from "perfect-freehand";
 import { BoardMode, PaperStyle, PageLayout, getLocalBoard, saveLocalBoard } from "../lib/storage";
 import { EffectiveTheme } from "../hooks/useTheme";
 import { getNativeClipboardImage } from "../lib/window";
 
 function getDpr(): number {
   return Math.max(window.devicePixelRatio || 1, 2);
+}
+
+function oneEuroAlpha(dt: number, cutoffHz: number): number {
+  const r = 2 * Math.PI * cutoffHz * dt;
+  return r / (r + 1);
 }
 
 export interface StrokeData {
@@ -54,6 +58,7 @@ interface CanvasProps {
   tool: string;
   color: string;
   strokeWidth: number;
+  strokeSmoothing?: number;
   theme: EffectiveTheme;
   mode: BoardMode;
   paperStyle: PaperStyle;
@@ -291,6 +296,7 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       tool,
       color,
       strokeWidth,
+      strokeSmoothing = 50,
       theme,
       mode,
       paperStyle,
@@ -356,6 +362,7 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
     const toolRef = useRef(tool);
     const colorRef = useRef(color);
     const sizeRef = useRef(strokeWidth);
+    const smoothingRef = useRef(strokeSmoothing);
     const themeRef = useRef(theme);
     const modeRef = useRef(mode);
     const paperRef = useRef(paperStyle);
@@ -369,6 +376,15 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
     const clampRef = useRef(clampToPages);
     const onThumbnailsUpdateRef = useRef(onThumbnailsUpdate);
 
+    // One-Euro input stabilizer state for real-time continuous ink dampening
+    const stabilizerRef = useRef<{
+      x: number;
+      y: number;
+      dx: number;
+      dy: number;
+      lastTs: number;
+    } | null>(null);
+
     // Performance Caching: Precomputed Path2D and Bounding Boxes
     const strokePathCache = useRef<Map<string, Path2D>>(new Map());
     const strokeBBoxCache = useRef<Map<string, { x: number; y: number; w: number; h: number }>>(new Map());
@@ -380,6 +396,7 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
     useEffect(() => { toolRef.current = tool; }, [tool]);
     useEffect(() => { colorRef.current = color; }, [color]);
     useEffect(() => { sizeRef.current = strokeWidth; }, [strokeWidth]);
+    useEffect(() => { smoothingRef.current = strokeSmoothing; }, [strokeSmoothing]);
     useEffect(() => { onToolChangeRef.current = onToolChange; }, [onToolChange]);
     useEffect(() => { onBrushSizeChangeRef.current = onBrushSizeChange; }, [onBrushSizeChange]);
     useEffect(() => { onCurrentPageChangeRef.current = onCurrentPageChange; }, [onCurrentPageChange]);
@@ -1067,61 +1084,37 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
     //  Stroke Rendering & Path2D Caching
     // -------------------------
 
-    function createStrokePath(
-      points: number[][],
-      size: number,
-      isComplete = true,
-    ): Path2D | null {
-      if (points.length === 0) return null;
-      if (points.length === 1) {
-        const [x, y] = points[0];
-        const p = new Path2D();
-        p.arc(x, y, size / 2, 0, Math.PI * 2);
-        return p;
-      }
-
-      const outline = getStroke(points, {
-        size,
-        thinning: 0.18,
-        smoothing: 0.35,
-        streamline: 0.2,
-        simulatePressure: true,
-        last: isComplete,
-      });
-      if (outline.length < 2) return null;
+    /**
+     * Build a C1-continuous midpoint quadratic Bézier centerline Path2D for the stroke.
+     * Shared identically by live active preview and committed stroke rendering so zero desync occurs.
+     */
+    function createStrokePath(points: number[][]): Path2D | null {
+      if (points.length < 2) return null;
 
       const path = new Path2D();
-      if (outline.length < 4) {
-        path.moveTo(outline[0][0], outline[0][1]);
-        for (let i = 1; i < outline.length; i++) {
-          path.lineTo(outline[i][0], outline[i][1]);
-        }
-        path.closePath();
+      path.moveTo(points[0][0], points[0][1]);
+      if (points.length === 2) {
+        path.lineTo(points[1][0], points[1][1]);
         return path;
       }
 
-      // Smooth midpoint quadratic Bézier curve interpolation
-      const startMidX = (outline[0][0] + outline[1][0]) / 2;
-      const startMidY = (outline[0][1] + outline[1][1]) / 2;
-      path.moveTo(startMidX, startMidY);
-
-      for (let i = 1; i < outline.length; i++) {
-        const p0 = outline[i];
-        const p1 = outline[(i + 1) % outline.length];
+      for (let i = 1; i < points.length - 1; i++) {
+        const p0 = points[i];
+        const p1 = points[i + 1];
         const midX = (p0[0] + p1[0]) / 2;
         const midY = (p0[1] + p1[1]) / 2;
         path.quadraticCurveTo(p0[0], p0[1], midX, midY);
       }
 
-      path.quadraticCurveTo(outline[0][0], outline[0][1], startMidX, startMidY);
-      path.closePath();
+      const last = points[points.length - 1];
+      path.lineTo(last[0], last[1]);
       return path;
     }
 
     function getOrCreateStrokePath(stroke: StrokeData): Path2D | null {
       let cached = strokePathCache.current.get(stroke.id);
       if (!cached) {
-        const p = createStrokePath(stroke.points, stroke.size, true);
+        const p = createStrokePath(stroke.points);
         if (p) {
           strokePathCache.current.set(stroke.id, p);
           cached = p;
@@ -1130,15 +1123,19 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       return cached || null;
     }
 
-    function renderStroke(
+    function drawStrokePath(
       ctx: CanvasRenderingContext2D,
+      path: Path2D | null,
       points: number[][],
       strokeColor: string,
       size: number,
-      isComplete = true,
     ) {
       if (points.length === 0) return;
-      if (points.length === 1) {
+      if (
+        points.length === 1 ||
+        (points.length === 2 &&
+          (points[1][0] - points[0][0]) ** 2 + (points[1][1] - points[0][1]) ** 2 < 0.0025)
+      ) {
         const [x, y] = points[0];
         ctx.fillStyle = strokeColor;
         ctx.beginPath();
@@ -1147,11 +1144,23 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
         return;
       }
 
-      const path = createStrokePath(points, size, isComplete);
       if (path) {
-        ctx.fillStyle = strokeColor;
-        ctx.fill(path);
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = size;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.stroke(path);
       }
+    }
+
+    function renderStroke(
+      ctx: CanvasRenderingContext2D,
+      points: number[][],
+      strokeColor: string,
+      size: number,
+    ) {
+      const path = createStrokePath(points);
+      drawStrokePath(ctx, path, points, strokeColor, size);
     }
 
     function drawCommittedStroke(
@@ -1160,19 +1169,8 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       theme: EffectiveTheme = themeRef.current,
     ) {
       const color = getAdaptiveStrokeColor(stroke.color, theme);
-      if (stroke.points.length === 1) {
-        const [x, y] = stroke.points[0];
-        ctx.fillStyle = color;
-        ctx.beginPath();
-        ctx.arc(x, y, stroke.size / 2, 0, Math.PI * 2);
-        ctx.fill();
-        return;
-      }
       const path = getOrCreateStrokePath(stroke);
-      if (path) {
-        ctx.fillStyle = color;
-        ctx.fill(path);
-      }
+      drawStrokePath(ctx, path, stroke.points, color, stroke.size);
     }
 
     // -------------------------
@@ -1793,7 +1791,7 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       }
 
       const activeColor = getAdaptiveStrokeColor(colorRef.current, themeRef.current);
-      renderStroke(ctx, currentPoints.current, activeColor, sizeRef.current, false);
+      renderStroke(ctx, currentPoints.current, activeColor, sizeRef.current);
 
       ctx.restore();
     }
@@ -1846,23 +1844,26 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
             oy = p.y;
           }
 
-          ctx.strokeStyle = isDark ? "rgba(96, 165, 250, 0.45)" : "rgba(37, 99, 235, 0.35)";
-          ctx.lineWidth = stroke.size + 8 / c.zoom;
+          ctx.translate(ox, oy);
+          const sPath = getOrCreateStrokePath(stroke);
           ctx.lineCap = "round";
           ctx.lineJoin = "round";
+          if (sPath) {
+            ctx.strokeStyle = isDark ? "rgba(96, 165, 250, 0.45)" : "rgba(37, 99, 235, 0.35)";
+            ctx.lineWidth = stroke.size + 8 / c.zoom;
+            ctx.stroke(sPath);
 
-          ctx.beginPath();
-          for (let i = 0; i < stroke.points.length; i++) {
-            const [px, py] = stroke.points[i];
-            if (i === 0) ctx.moveTo(px + ox, py + oy);
-            else ctx.lineTo(px + ox, py + oy);
+            // Stroke inner accent highlight line
+            ctx.strokeStyle = isDark ? "#60a5fa" : "#2563eb";
+            ctx.lineWidth = 1.5 / c.zoom;
+            ctx.stroke(sPath);
+          } else {
+            const [px, py] = stroke.points[0];
+            ctx.fillStyle = isDark ? "rgba(96, 165, 250, 0.45)" : "rgba(37, 99, 235, 0.35)";
+            ctx.beginPath();
+            ctx.arc(px, py, (stroke.size + 8 / c.zoom) / 2, 0, Math.PI * 2);
+            ctx.fill();
           }
-          ctx.stroke();
-
-          // Stroke inner accent highlight line
-          ctx.strokeStyle = isDark ? "#60a5fa" : "#2563eb";
-          ctx.lineWidth = 1.5 / c.zoom;
-          ctx.stroke();
 
           ctx.restore();
         }
@@ -2176,6 +2177,46 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       moveSnapshots.current = [];
     }
 
+    function initStabilizer(px: number, py: number, ts: number) {
+      stabilizerRef.current = { x: px, y: py, dx: 0, dy: 0, lastTs: ts };
+    }
+
+    function stabilizePoint(
+      rawX: number,
+      rawY: number,
+      dt: number,
+      zoom: number,
+    ): [number, number] {
+      const k = Math.max(0, Math.min(1, smoothingRef.current / 100));
+      const stab = stabilizerRef.current;
+      if (k <= 0 || !stab) {
+        if (stab) {
+          stab.x = rawX;
+          stab.y = rawY;
+        }
+        return [rawX, rawY];
+      }
+
+      const safeDt = Math.max(0.001, Math.min(0.05, dt));
+      const rawDx = (rawX - stab.x) / safeDt;
+      const rawDy = (rawY - stab.y) / safeDt;
+
+      const ad = oneEuroAlpha(safeDt, 2.0);
+      stab.dx += ad * (rawDx - stab.dx);
+      stab.dy += ad * (rawDy - stab.dy);
+
+      // Normalize speed to screen pixels/sec so smoothing feels consistent at any zoom level
+      const speedScreen = Math.hypot(stab.dx, stab.dy) * zoom;
+      const minCutoff = 13.5 * Math.pow(0.052, k);
+      const beta = 0.028 * Math.pow(0.28, k);
+      const cutoff = minCutoff + beta * speedScreen;
+
+      const a = oneEuroAlpha(safeDt, cutoff);
+      stab.x += a * (rawX - stab.x);
+      stab.y += a * (rawY - stab.y);
+      return [stab.x, stab.y];
+    }
+
     // -------------------------
     //  Pointer Handlers
     // -------------------------
@@ -2249,6 +2290,8 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
 
       // Pen tool (single dot fix + notebook page check)
       if (toolRef.current === "pen") {
+        let ox = 0;
+        let oy = 0;
         if (modeRef.current === "notebook") {
           const pageNum = getPageForWorldPoint(world.x, world.y);
           if (!pageNum) {
@@ -2258,18 +2301,17 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
             activeStrokePage.current = pageNum;
           }
           const pRect = getPageRect(activeStrokePage.current);
-          isDrawing.current = true;
-          (e.target as Element).setPointerCapture(e.pointerId);
-          currentPoints.current = [[world.x - pRect.x, world.y - pRect.y, e.pressure || 0.5]];
-          scheduleActiveDraw();
-          return;
-        } else {
-          isDrawing.current = true;
-          (e.target as Element).setPointerCapture(e.pointerId);
-          currentPoints.current = [[world.x, world.y, e.pressure || 0.5]];
-          scheduleActiveDraw();
-          return;
+          ox = pRect.x;
+          oy = pRect.y;
         }
+        const px = world.x - ox;
+        const py = world.y - oy;
+        isDrawing.current = true;
+        (e.target as Element).setPointerCapture(e.pointerId);
+        initStabilizer(px, py, e.timeStamp || performance.now());
+        currentPoints.current = [[px, py, e.pressure || 0.5]];
+        scheduleActiveDraw();
+        return;
       }
 
       // Eraser tool
@@ -2358,41 +2400,45 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       if (!isDrawing.current) return;
 
       if (toolRef.current === "pen") {
-        const events =
-          (e.nativeEvent as PointerEvent).getCoalescedEvents?.() ?? [e.nativeEvent];
+        const coalesced = (e.nativeEvent as PointerEvent).getCoalescedEvents?.();
+        const events = coalesced && coalesced.length > 0 ? coalesced : [e.nativeEvent];
+        const pRect = modeRef.current === "notebook" ? getPageRect(activeStrokePage.current) : null;
+        const ox = pRect ? pRect.x : 0;
+        const oy = pRect ? pRect.y : 0;
+        const zoom = Math.max(0.1, cam.current.zoom);
+        const minStepScreen = smoothingRef.current > 0 ? 0.65 : 0.45;
+        const minDistSq = (minStepScreen * minStepScreen) / (zoom * zoom);
+
+        const stab = stabilizerRef.current;
+        const nowTs = e.timeStamp || performance.now();
+        const frameDt = stab
+          ? Math.max(0.001, Math.min(0.05, (nowTs - stab.lastTs) / 1000))
+          : 1 / 60;
+        const fallbackDt = frameDt / events.length;
+
         let added = false;
-        if (modeRef.current === "notebook") {
-          const pRect = getPageRect(activeStrokePage.current);
-          for (const ev of events) {
-            const w = screenToWorld(ev.clientX - rect.left, ev.clientY - rect.top);
-            const px = w.x - pRect.x;
-            const py = w.y - pRect.y;
-            const pr = ev.pressure || 0.5;
-            const last = currentPoints.current[currentPoints.current.length - 1];
-            if (last) {
-              const dx = px - last[0];
-              const dy = py - last[1];
-              // Skip sub-pixel redundant events (< 1px distance)
-              if (dx * dx + dy * dy < 1.0) continue;
-            }
-            currentPoints.current.push([px, py, pr]);
-            added = true;
+        for (const ev of events) {
+          const w = screenToWorld(ev.clientX - rect.left, ev.clientY - rect.top);
+          const rawX = w.x - ox;
+          const rawY = w.y - oy;
+          const pr = ev.pressure || 0.5;
+
+          const evTs = ev.timeStamp || nowTs;
+          const evDt =
+            stab && events.length > 1 && evTs > stab.lastTs
+              ? Math.max(0.001, Math.min(0.033, (evTs - stab.lastTs) / 1000))
+              : fallbackDt;
+          if (stab) stab.lastTs = Math.max(stab.lastTs, evTs);
+
+          const [px, py] = stabilizePoint(rawX, rawY, evDt, zoom);
+          const last = currentPoints.current[currentPoints.current.length - 1];
+          if (last) {
+            const dx = px - last[0];
+            const dy = py - last[1];
+            if (dx * dx + dy * dy < minDistSq) continue;
           }
-        } else {
-          for (const ev of events) {
-            const w = screenToWorld(ev.clientX - rect.left, ev.clientY - rect.top);
-            const px = w.x;
-            const py = w.y;
-            const pr = ev.pressure || 0.5;
-            const last = currentPoints.current[currentPoints.current.length - 1];
-            if (last) {
-              const dx = px - last[0];
-              const dy = py - last[1];
-              if (dx * dx + dy * dy < 1.0) continue;
-            }
-            currentPoints.current.push([px, py, pr]);
-            added = true;
-          }
+          currentPoints.current.push([px, py, pr]);
+          added = true;
         }
         if (added) scheduleActiveDraw();
         return;
@@ -2462,6 +2508,11 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
 
       if (!isDrawing.current) return;
       isDrawing.current = false;
+      stabilizerRef.current = null;
+      if (rafId.current !== null) {
+        cancelAnimationFrame(rafId.current);
+        rafId.current = null;
+      }
 
       // Single click dot fix
       if (toolRef.current === "pen" && currentPoints.current.length >= 1) {
@@ -2499,6 +2550,11 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       isDragging.current = false;
       isResizing.current = false;
       isRubberBand.current = false;
+      stabilizerRef.current = null;
+      if (rafId.current !== null) {
+        cancelAnimationFrame(rafId.current);
+        rafId.current = null;
+      }
       currentPoints.current = [];
       clearOverlay();
     }
