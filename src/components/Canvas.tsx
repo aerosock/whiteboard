@@ -2,6 +2,12 @@ import { useRef, useEffect, forwardRef, useImperativeHandle } from "react";
 import { BoardMode, PaperStyle, PageLayout, getLocalBoard, saveLocalBoard } from "../lib/storage";
 import { EffectiveTheme } from "../hooks/useTheme";
 import { getNativeClipboardImage } from "../lib/window";
+import {
+  recognizeShape,
+  regularizeStrokePoints,
+  transformSnappedShape,
+  ShapeMatch,
+} from "../lib/shapeRecognition";
 
 function getDpr(): number {
   return Math.max(window.devicePixelRatio || 1, 2);
@@ -58,6 +64,8 @@ interface CanvasProps {
   tool: string;
   color: string;
   strokeWidth: number;
+  shapeRegularization?: number;
+  holdToSnap?: boolean;
   theme: EffectiveTheme;
   mode: BoardMode;
   paperStyle: PaperStyle;
@@ -314,6 +322,8 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       tool,
       color,
       strokeWidth,
+      shapeRegularization = 40,
+      holdToSnap = true,
       theme,
       mode,
       paperStyle,
@@ -379,6 +389,8 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
     const toolRef = useRef(tool);
     const colorRef = useRef(color);
     const sizeRef = useRef(strokeWidth);
+    const regularizationRef = useRef(shapeRegularization);
+    const holdToSnapRef = useRef(holdToSnap);
     const themeRef = useRef(theme);
     const modeRef = useRef(mode);
     const paperRef = useRef(paperStyle);
@@ -401,6 +413,12 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       lastTs: number;
     } | null>(null);
 
+    // Hold-to-snap & live geometric adjustment refs
+    const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const snappedMatchRef = useRef<ShapeMatch | null>(null);
+    const snapGrabStartRef = useRef<{ x: number; y: number } | null>(null);
+    const holdAnchorScreenRef = useRef<{ x: number; y: number } | null>(null);
+
     // Performance Caching: Precomputed Path2D and Bounding Boxes
     const strokePathCache = useRef<Map<string, Path2D>>(new Map());
     const strokeBBoxCache = useRef<Map<string, { x: number; y: number; w: number; h: number }>>(new Map());
@@ -412,6 +430,8 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
     useEffect(() => { toolRef.current = tool; }, [tool]);
     useEffect(() => { colorRef.current = color; }, [color]);
     useEffect(() => { sizeRef.current = strokeWidth; }, [strokeWidth]);
+    useEffect(() => { regularizationRef.current = shapeRegularization; }, [shapeRegularization]);
+    useEffect(() => { holdToSnapRef.current = holdToSnap; }, [holdToSnap]);
     useEffect(() => { onToolChangeRef.current = onToolChange; }, [onToolChange]);
     useEffect(() => { onBrushSizeChangeRef.current = onBrushSizeChange; }, [onBrushSizeChange]);
     useEffect(() => { onCurrentPageChangeRef.current = onCurrentPageChange; }, [onCurrentPageChange]);
@@ -2259,6 +2279,35 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       return [stab.x, stab.y];
     }
 
+    function cancelHoldTimer() {
+      if (holdTimerRef.current !== null) {
+        clearTimeout(holdTimerRef.current);
+        holdTimerRef.current = null;
+      }
+    }
+
+    function scheduleHoldSnapCheck() {
+      cancelHoldTimer();
+      if (!holdToSnapRef.current || !isDrawing.current || toolRef.current !== "pen" || snappedMatchRef.current) {
+        return;
+      }
+      holdTimerRef.current = setTimeout(() => {
+        holdTimerRef.current = null;
+        if (!isDrawing.current || toolRef.current !== "pen" || snappedMatchRef.current) return;
+        const match = recognizeShape(currentPoints.current, {
+          zoom: cam.current.zoom,
+          size: sizeRef.current,
+          mode: "hold",
+        });
+        if (!match) return;
+        const tip = currentPoints.current[currentPoints.current.length - 1];
+        snappedMatchRef.current = match;
+        snapGrabStartRef.current = tip ? { x: tip[0], y: tip[1] } : null;
+        currentPoints.current = match.idealPoints.map((p) => [...p]);
+        drawActiveStroke();
+      }, 400);
+    }
+
     // -------------------------
     //  Pointer Handlers
     // -------------------------
@@ -2348,6 +2397,10 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
         }
         const px = world.x - ox;
         const py = world.y - oy;
+        cancelHoldTimer();
+        snappedMatchRef.current = null;
+        snapGrabStartRef.current = null;
+        holdAnchorScreenRef.current = { x: e.clientX, y: e.clientY };
         isDrawing.current = true;
         (e.target as Element).setPointerCapture(e.pointerId);
         initStabilizer(px, py, e.timeStamp || performance.now());
@@ -2442,11 +2495,24 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       if (!isDrawing.current) return;
 
       if (toolRef.current === "pen") {
-        const coalesced = (e.nativeEvent as PointerEvent).getCoalescedEvents?.();
-        const events = coalesced && coalesced.length > 0 ? coalesced : [e.nativeEvent];
         const pRect = modeRef.current === "notebook" ? getPageRect(activeStrokePage.current) : null;
         const ox = pRect ? pRect.x : 0;
         const oy = pRect ? pRect.y : 0;
+
+        // If already snapped during Hold-to-Snap, dragging scales/rotates or adjusts the snapped primitive live
+        if (snappedMatchRef.current && snapGrabStartRef.current) {
+          const w = screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
+          currentPoints.current = transformSnappedShape(
+            snappedMatchRef.current,
+            snapGrabStartRef.current,
+            { x: w.x - ox, y: w.y - oy },
+          );
+          scheduleActiveDraw();
+          return;
+        }
+
+        const coalesced = (e.nativeEvent as PointerEvent).getCoalescedEvents?.();
+        const events = coalesced && coalesced.length > 0 ? coalesced : [e.nativeEvent];
         const zoom = Math.max(0.1, cam.current.zoom);
         const minStepScreen = 0.65;
         const minDistSq = (minStepScreen * minStepScreen) / (zoom * zoom);
@@ -2483,6 +2549,14 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
           added = true;
         }
         if (added) scheduleActiveDraw();
+
+        if (holdToSnapRef.current) {
+          const anchor = holdAnchorScreenRef.current;
+          if (!anchor || Math.hypot(e.clientX - anchor.x, e.clientY - anchor.y) >= 3.5) {
+            holdAnchorScreenRef.current = { x: e.clientX, y: e.clientY };
+            scheduleHoldSnapCheck();
+          }
+        }
         return;
       }
 
@@ -2550,17 +2624,31 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
 
       if (!isDrawing.current) return;
       isDrawing.current = false;
+      cancelHoldTimer();
       stabilizerRef.current = null;
       if (rafId.current !== null) {
         cancelAnimationFrame(rafId.current);
         rafId.current = null;
       }
 
-      // Single click dot fix
+      // Single click dot fix + passive shape regularization (if not already snapped on hold)
       if (toolRef.current === "pen" && currentPoints.current.length >= 1) {
         if (currentPoints.current.length === 1) {
           const [px, py, pr] = currentPoints.current[0];
           currentPoints.current.push([px + 0.1, py + 0.1, pr || 0.5]);
+        } else if (!snappedMatchRef.current && regularizationRef.current > 0 && currentPoints.current.length >= 4) {
+          const match = recognizeShape(currentPoints.current, {
+            zoom: cam.current.zoom,
+            size: sizeRef.current,
+            mode: "passive",
+          });
+          if (match) {
+            currentPoints.current = regularizeStrokePoints(
+              currentPoints.current,
+              match,
+              regularizationRef.current / 100,
+            );
+          }
         }
 
         const newStroke: StrokeData = {
@@ -2582,6 +2670,9 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
         scheduleThumbnailUpdate(activeStrokePage.current);
       }
 
+      snappedMatchRef.current = null;
+      snapGrabStartRef.current = null;
+      holdAnchorScreenRef.current = null;
       currentPoints.current = [];
       clearOverlay();
     }
@@ -2592,6 +2683,10 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       isDragging.current = false;
       isResizing.current = false;
       isRubberBand.current = false;
+      cancelHoldTimer();
+      snappedMatchRef.current = null;
+      snapGrabStartRef.current = null;
+      holdAnchorScreenRef.current = null;
       stabilizerRef.current = null;
       if (rafId.current !== null) {
         cancelAnimationFrame(rafId.current);
@@ -2868,6 +2963,10 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
 
       return () => {
         ro.disconnect();
+        cancelHoldTimer();
+        snappedMatchRef.current = null;
+        snapGrabStartRef.current = null;
+        holdAnchorScreenRef.current = null;
         window.removeEventListener("resize", resize);
         try {
           if (mq) mq.removeEventListener("change", resize);

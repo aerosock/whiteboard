@@ -50,7 +50,27 @@ function App() {
   const [tool, setTool] = useState("pen");
   const [color, setColor] = useState("#171717");
   const [strokeWidth, setStrokeWidth] = useState(3);
+  const [shapeRegularization, setShapeRegularization] = useState<number>(() => {
+    const saved = localStorage.getItem("wb_shape_regularization");
+    const parsed = saved !== null ? Number(saved) : 40;
+    return Number.isFinite(parsed) ? Math.max(0, Math.min(100, parsed)) : 40;
+  });
+  const [holdToSnap, setHoldToSnap] = useState<boolean>(() => {
+    const saved = localStorage.getItem("wb_hold_to_snap");
+    return saved !== null ? saved !== "false" : true;
+  });
   const canvasRef = useRef<CanvasHandle>(null);
+
+  function handleShapeRegularizationChange(value: number) {
+    const clamped = Math.max(0, Math.min(100, Math.round(value)));
+    setShapeRegularization(clamped);
+    localStorage.setItem("wb_shape_regularization", String(clamped));
+  }
+
+  function handleHoldToSnapChange(enabled: boolean) {
+    setHoldToSnap(enabled);
+    localStorage.setItem("wb_hold_to_snap", String(enabled));
+  }
 
   function handleOpenBoard(board: {
     id: string;
@@ -574,6 +594,8 @@ function App() {
               tool={tool}
               color={color}
               strokeWidth={strokeWidth}
+              shapeRegularization={shapeRegularization}
+              holdToSnap={holdToSnap}
               theme={effectiveTheme}
               mode={boardMode}
               paperStyle={paperStyle}
@@ -601,6 +623,10 @@ function App() {
         onBoardModeChange={handleBoardModeChange}
         clampToPages={clampToPages}
         onClampToPagesChange={handleClampToPagesChange}
+        shapeRegularization={shapeRegularization}
+        onShapeRegularizationChange={handleShapeRegularizationChange}
+        holdToSnap={holdToSnap}
+        onHoldToSnapChange={handleHoldToSnapChange}
       />
     </div>
   );
