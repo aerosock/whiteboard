@@ -22,17 +22,7 @@ interface SettingsModalProps {
   onBoardModeChange: (mode: BoardMode) => void;
   clampToPages: boolean;
   onClampToPagesChange: (clamp: boolean) => void;
-  strokeSmoothing: number;
-  onStrokeSmoothingChange: (smoothing: number) => void;
 }
-
-const SMOOTHING_PRESETS = [
-  { value: 0, label: "Off" },
-  { value: 25, label: "Light" },
-  { value: 50, label: "Med" },
-  { value: 75, label: "Steady" },
-  { value: 100, label: "Hard" },
-];
 
 export default function SettingsModal({
   isOpen,
@@ -43,8 +33,6 @@ export default function SettingsModal({
   onBoardModeChange,
   clampToPages,
   onClampToPagesChange,
-  strokeSmoothing,
-  onStrokeSmoothingChange,
 }: SettingsModalProps) {
   const { mode, setMode } = useTheme();
   const [uiScale, setUiScale] = useState<number>(() => {
@@ -73,7 +61,7 @@ export default function SettingsModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 select-none">
-      <div className="bg-white dark:bg-neutral-900 rounded-xl shadow-2xl border border-neutral-300 dark:border-neutral-700 w-full max-w-sm overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+      <div className="bg-white dark:bg-neutral-800 rounded-xl shadow-2xl border border-neutral-300 dark:border-neutral-700 w-full max-w-sm overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-neutral-200 dark:border-neutral-800">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-neutral-900 dark:text-neutral-100">
@@ -170,42 +158,6 @@ export default function SettingsModal({
               </div>
             </div>
           )}
-
-          {/* Input Dampening (Stroke Stabilization) */}
-          <div className="space-y-1.5 pt-2 border-t border-neutral-100 dark:border-neutral-800">
-            <div className="flex items-center justify-between">
-              <label className="text-[10px] font-mono uppercase tracking-wider text-neutral-400">
-                Input Dampening
-              </label>
-              <span className="text-[11px] font-mono tabular-nums text-neutral-500">
-                {strokeSmoothing === 0 ? "Direct" : `${strokeSmoothing}%`}
-              </span>
-            </div>
-            <div className="grid grid-cols-5 gap-1">
-              {SMOOTHING_PRESETS.map((preset) => (
-                <button
-                  key={preset.value}
-                  onClick={() => onStrokeSmoothingChange(preset.value)}
-                  className={`h-7 rounded-lg border text-[11px] font-medium transition-all ${
-                    strokeSmoothing === preset.value
-                      ? "border-neutral-900 dark:border-neutral-100 bg-neutral-100 dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 font-semibold"
-                      : "border-neutral-200 dark:border-neutral-800 text-neutral-500 hover:bg-neutral-50 dark:hover:bg-neutral-800"
-                  }`}
-                >
-                  {preset.label}
-                </button>
-              ))}
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              step={5}
-              value={strokeSmoothing}
-              onChange={(e) => onStrokeSmoothingChange(Number(e.target.value))}
-              className="w-full accent-neutral-800 dark:accent-neutral-200 cursor-pointer"
-            />
-          </div>
 
           {/* Board Mode */}
           <div className="space-y-1.5 pt-2 border-t border-neutral-100 dark:border-neutral-800">

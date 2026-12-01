@@ -58,7 +58,6 @@ interface CanvasProps {
   tool: string;
   color: string;
   strokeWidth: number;
-  strokeSmoothing?: number;
   theme: EffectiveTheme;
   mode: BoardMode;
   paperStyle: PaperStyle;
@@ -104,66 +103,85 @@ export interface ThemePalette {
   spineShadow: string;
 }
 
+const LIGHT_FALLBACK_PALETTE: ThemePalette = {
+  deskBg: "#d5dae2",
+  paperBg: "#ffffff",
+  paperBorder: "#bcc3cd",
+  lineColor: "#94a3b8",
+  gridColor: "#cbd5e1",
+  dotColor: "#94a3b8",
+  marginRed: "#ef4444",
+  pageLabel: "#4b5668",
+  shadowAlpha1: "rgba(0, 0, 0, 0.10)",
+  shadowAlpha2: "rgba(0, 0, 0, 0.05)",
+  spineShadow: "rgba(0, 0, 0, 0.14)",
+};
+
+const themePaletteCache = new Map<EffectiveTheme, ThemePalette>();
+let themeProbeEl: HTMLDivElement | null = null;
+
+export function invalidateThemePaletteCache() {
+  themePaletteCache.clear();
+}
+
+function getThemeProbeEl(): HTMLDivElement | null {
+  if (typeof document === "undefined") return null;
+  if (!themeProbeEl || !themeProbeEl.isConnected) {
+    themeProbeEl = document.createElement("div");
+    themeProbeEl.setAttribute("aria-hidden", "true");
+    themeProbeEl.style.cssText =
+      "position:fixed;visibility:hidden;pointer-events:none;width:0;height:0;overflow:hidden;";
+    document.documentElement.appendChild(themeProbeEl);
+  }
+  return themeProbeEl;
+}
+
 export function getThemeColors(t: EffectiveTheme): ThemePalette {
-  if (t === "warm") {
-    return {
-      deskBg: "#ded4c3",
-      paperBg: "#fcf9f2",
-      paperBorder: "#baa996",
-      lineColor: "#9e8e7a",
-      gridColor: "#bfb19f",
-      dotColor: "#9e8e7a",
-      marginRed: "#b83232",
-      pageLabel: "#58483a",
-      shadowAlpha1: "rgba(50, 35, 15, 0.14)",
-      shadowAlpha2: "rgba(50, 35, 15, 0.06)",
-      spineShadow: "rgba(50, 35, 15, 0.18)",
-    };
+  const cached = themePaletteCache.get(t);
+  if (cached) return cached;
+
+  if (typeof document === "undefined") return LIGHT_FALLBACK_PALETTE;
+
+  const activeTheme = document.documentElement.getAttribute("data-theme");
+  let targetEl: Element | null = null;
+  if (activeTheme === t || (!activeTheme && t === "light")) {
+    targetEl = document.documentElement;
+  } else {
+    const probe = getThemeProbeEl();
+    if (probe) {
+      probe.setAttribute("data-theme", t);
+      targetEl = probe;
+    } else {
+      targetEl = document.documentElement;
+    }
   }
-  if (t === "charcoal") {
-    return {
-      deskBg: "#11141c",
-      paperBg: "#222938",
-      paperBorder: "#3b465c",
-      lineColor: "#4d5870",
-      gridColor: "#3d485e",
-      dotColor: "#5d6a86",
-      marginRed: "#f472b6",
-      pageLabel: "#9aa5b8",
-      shadowAlpha1: "rgba(0, 0, 0, 0.45)",
-      shadowAlpha2: "rgba(0, 0, 0, 0.20)",
-      spineShadow: "rgba(0, 0, 0, 0.50)",
-    };
-  }
-  if (t === "dark") {
-    return {
-      deskBg: "#121316",
-      paperBg: "#1c1d22",
-      paperBorder: "#383c46",
-      lineColor: "#4a4e5a",
-      gridColor: "#333742",
-      dotColor: "#585d6b",
-      marginRed: "#e11d48",
-      pageLabel: "#9da3af",
-      shadowAlpha1: "rgba(0, 0, 0, 0.50)",
-      shadowAlpha2: "rgba(0, 0, 0, 0.25)",
-      spineShadow: "rgba(0, 0, 0, 0.55)",
-    };
-  }
-  // Default "light"
-  return {
-    deskBg: "#d5dae2",
-    paperBg: "#ffffff",
-    paperBorder: "#bcc3cd",
-    lineColor: "#94a3b8",
-    gridColor: "#cbd5e1",
-    dotColor: "#94a3b8",
-    marginRed: "#ef4444",
-    pageLabel: "#4b5668",
-    shadowAlpha1: "rgba(0, 0, 0, 0.10)",
-    shadowAlpha2: "rgba(0, 0, 0, 0.05)",
-    spineShadow: "rgba(0, 0, 0, 0.14)",
+
+  const styles = getComputedStyle(targetEl);
+  const readVar = (name: string, fallback: string) =>
+    styles.getPropertyValue(name).trim() || fallback;
+
+  const palette: ThemePalette = {
+    deskBg: readVar("--bg-desk", LIGHT_FALLBACK_PALETTE.deskBg),
+    paperBg: readVar("--paper-bg", LIGHT_FALLBACK_PALETTE.paperBg),
+    paperBorder: readVar(
+      "--paper-border",
+      readVar("--border-color", LIGHT_FALLBACK_PALETTE.paperBorder),
+    ),
+    lineColor: readVar("--line-color", LIGHT_FALLBACK_PALETTE.lineColor),
+    gridColor: readVar("--grid-color", LIGHT_FALLBACK_PALETTE.gridColor),
+    dotColor: readVar("--dot-color", LIGHT_FALLBACK_PALETTE.dotColor),
+    marginRed: readVar("--margin-red", LIGHT_FALLBACK_PALETTE.marginRed),
+    pageLabel: readVar(
+      "--page-label",
+      readVar("--text-secondary", LIGHT_FALLBACK_PALETTE.pageLabel),
+    ),
+    shadowAlpha1: readVar("--shadow-alpha-1", LIGHT_FALLBACK_PALETTE.shadowAlpha1),
+    shadowAlpha2: readVar("--shadow-alpha-2", LIGHT_FALLBACK_PALETTE.shadowAlpha2),
+    spineShadow: readVar("--spine-shadow", LIGHT_FALLBACK_PALETTE.spineShadow),
   };
+
+  themePaletteCache.set(t, palette);
+  return palette;
 }
 
 // Color adaptation & inversion for theme switches (black <-> white, contrast optimization)
@@ -296,7 +314,6 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       tool,
       color,
       strokeWidth,
-      strokeSmoothing = 50,
       theme,
       mode,
       paperStyle,
@@ -362,7 +379,6 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
     const toolRef = useRef(tool);
     const colorRef = useRef(color);
     const sizeRef = useRef(strokeWidth);
-    const smoothingRef = useRef(strokeSmoothing);
     const themeRef = useRef(theme);
     const modeRef = useRef(mode);
     const paperRef = useRef(paperStyle);
@@ -396,7 +412,6 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
     useEffect(() => { toolRef.current = tool; }, [tool]);
     useEffect(() => { colorRef.current = color; }, [color]);
     useEffect(() => { sizeRef.current = strokeWidth; }, [strokeWidth]);
-    useEffect(() => { smoothingRef.current = strokeSmoothing; }, [strokeSmoothing]);
     useEffect(() => { onToolChangeRef.current = onToolChange; }, [onToolChange]);
     useEffect(() => { onBrushSizeChangeRef.current = onBrushSizeChange; }, [onBrushSizeChange]);
     useEffect(() => { onCurrentPageChangeRef.current = onCurrentPageChange; }, [onCurrentPageChange]);
@@ -406,10 +421,42 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
 
     useEffect(() => {
       themeRef.current = theme;
+      invalidateThemePaletteCache();
       cachedThumbnails.current = {};
       redrawAll();
       scheduleThumbnailUpdate();
     }, [theme]);
+
+    // Live CSS HMR repaint in dev mode when App.css is edited
+    useEffect(() => {
+      if (!import.meta.env.DEV || typeof document === "undefined") return;
+      const observer = new MutationObserver((mutations) => {
+        const hasAppCssUpdate = mutations.some((m) => {
+          const targets = [
+            m.target,
+            ...Array.from(m.addedNodes),
+            ...Array.from(m.removedNodes),
+          ];
+          return targets.some((node) => {
+            const el = node instanceof HTMLStyleElement ? node : node.parentElement;
+            const viteId = el?.getAttribute?.("data-vite-dev-id") || "";
+            return viteId.includes("App.css");
+          });
+        });
+        if (hasAppCssUpdate) {
+          invalidateThemePaletteCache();
+          cachedThumbnails.current = {};
+          redrawAll();
+          scheduleThumbnailUpdate();
+        }
+      });
+      observer.observe(document.head, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+      });
+      return () => observer.disconnect();
+    }, []);
 
     useEffect(() => {
       modeRef.current = mode;
@@ -2187,13 +2234,8 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       dt: number,
       zoom: number,
     ): [number, number] {
-      const k = Math.max(0, Math.min(1, smoothingRef.current / 100));
       const stab = stabilizerRef.current;
-      if (k <= 0 || !stab) {
-        if (stab) {
-          stab.x = rawX;
-          stab.y = rawY;
-        }
+      if (!stab) {
         return [rawX, rawY];
       }
 
@@ -2205,10 +2247,10 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       stab.dx += ad * (rawDx - stab.dx);
       stab.dy += ad * (rawDy - stab.dy);
 
-      // Normalize speed to screen pixels/sec so smoothing feels consistent at any zoom level
+      // Locked to Hard input dampening (k = 1.0), normalized to screen pixels/sec
       const speedScreen = Math.hypot(stab.dx, stab.dy) * zoom;
-      const minCutoff = 13.5 * Math.pow(0.052, k);
-      const beta = 0.028 * Math.pow(0.28, k);
+      const minCutoff = 13.5 * 0.052;
+      const beta = 0.028 * 0.28;
       const cutoff = minCutoff + beta * speedScreen;
 
       const a = oneEuroAlpha(safeDt, cutoff);
@@ -2406,7 +2448,7 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
         const ox = pRect ? pRect.x : 0;
         const oy = pRect ? pRect.y : 0;
         const zoom = Math.max(0.1, cam.current.zoom);
-        const minStepScreen = smoothingRef.current > 0 ? 0.65 : 0.45;
+        const minStepScreen = 0.65;
         const minDistSq = (minStepScreen * minStepScreen) / (zoom * zoom);
 
         const stab = stabilizerRef.current;

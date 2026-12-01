@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, ReactNode } from "react";
+import { createContext, useContext, useState, useEffect, useLayoutEffect, ReactNode } from "react";
 
 export type ThemeMode = "system" | "light" | "warm" | "charcoal" | "dark";
 export type EffectiveTheme = "light" | "warm" | "charcoal" | "dark";
@@ -45,7 +45,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const effectiveTheme: EffectiveTheme =
     mode === "system" ? (systemIsDark ? "dark" : "light") : mode;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const isDarkLike = effectiveTheme === "dark" || effectiveTheme === "charcoal";
     document.documentElement.classList.toggle("dark", isDarkLike);
     document.documentElement.setAttribute("data-theme", effectiveTheme);

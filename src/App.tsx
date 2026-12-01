@@ -50,18 +50,7 @@ function App() {
   const [tool, setTool] = useState("pen");
   const [color, setColor] = useState("#171717");
   const [strokeWidth, setStrokeWidth] = useState(3);
-  const [strokeSmoothing, setStrokeSmoothing] = useState<number>(() => {
-    const saved = localStorage.getItem("wb_stroke_smoothing");
-    const parsed = saved !== null ? Number(saved) : 50;
-    return Number.isFinite(parsed) ? Math.max(0, Math.min(100, parsed)) : 50;
-  });
   const canvasRef = useRef<CanvasHandle>(null);
-
-  function handleStrokeSmoothingChange(value: number) {
-    const clamped = Math.max(0, Math.min(100, Math.round(value)));
-    setStrokeSmoothing(clamped);
-    localStorage.setItem("wb_stroke_smoothing", String(clamped));
-  }
 
   function handleOpenBoard(board: {
     id: string;
@@ -585,7 +574,6 @@ function App() {
               tool={tool}
               color={color}
               strokeWidth={strokeWidth}
-              strokeSmoothing={strokeSmoothing}
               theme={effectiveTheme}
               mode={boardMode}
               paperStyle={paperStyle}
@@ -613,8 +601,6 @@ function App() {
         onBoardModeChange={handleBoardModeChange}
         clampToPages={clampToPages}
         onClampToPagesChange={handleClampToPagesChange}
-        strokeSmoothing={strokeSmoothing}
-        onStrokeSmoothingChange={handleStrokeSmoothingChange}
       />
     </div>
   );

@@ -17,14 +17,23 @@
   --btn-primary-bg: #1e2634;
   --btn-primary-text: #f7f9fb;
   --btn-primary-border: #141b25;
+  --paper-border: #bcc3cd;
+  --line-color: #94a3b8;
+  --grid-color: #cbd5e1;
+  --dot-color: #94a3b8;
+  --margin-red: #ef4444;
+  --page-label: #4b5668;
+  --shadow-alpha-1: rgba(0, 0, 0, 0.10);
+  --shadow-alpha-2: rgba(0, 0, 0, 0.05);
+  --spine-shadow: rgba(0, 0, 0, 0.14);
 }
 
 /* Warm Archival Ivory Paper & Linen (Hue ~34°, zero yellow-green tint) */
 [data-theme="warm"] {
-  --bg-app: #ede6dc;
-  --bg-panel: #faf6ee;
-  --bg-subtle: #e2d8ca;
-  --bg-desk: #ded4c3;
+  --bg-app: #e2ddd6;
+  --bg-panel: #e0dacc;
+  --bg-subtle: #eae5da;
+  --bg-desk: #f2e9d8;
   --border-color: #baa996;
   --border-subtle: #cfc1b0;
   --text-primary: #292017;
@@ -34,6 +43,15 @@
   --btn-primary-bg: #3a2e22;
   --btn-primary-text: #faf6ee;
   --btn-primary-border: #292017;
+  --paper-border: #baa996;
+  --line-color: #9e8e7a;
+  --grid-color: #bfb19f;
+  --dot-color: #9e8e7a;
+  --margin-red: #b83232;
+  --page-label: #58483a;
+  --shadow-alpha-1: rgba(50, 35, 15, 0.14);
+  --shadow-alpha-2: rgba(50, 35, 15, 0.06);
+  --spine-shadow: rgba(50, 35, 15, 0.18);
 }
 
 /* Charcoal Slate Dark (Calibrated deep slate, no harsh glare) */
@@ -51,6 +69,15 @@
   --btn-primary-bg: #3b82f6;
   --btn-primary-text: #ffffff;
   --btn-primary-border: #2563eb;
+  --paper-border: #3b465c;
+  --line-color: #4d5870;
+  --grid-color: #3d485e;
+  --dot-color: #5d6a86;
+  --margin-red: #f472b6;
+  --page-label: #9aa5b8;
+  --shadow-alpha-1: rgba(0, 0, 0, 0.45);
+  --shadow-alpha-2: rgba(0, 0, 0, 0.20);
+  --spine-shadow: rgba(0, 0, 0, 0.50);
 }
 
 /* Soft Graphite Dark (Not pitch black, comfortable on eyes) */
@@ -68,6 +95,15 @@
   --btn-primary-bg: #e6e8ec;
   --btn-primary-text: #18191d;
   --btn-primary-border: #cfd2d8;
+  --paper-border: #383c46;
+  --line-color: #4a4e5a;
+  --grid-color: #333742;
+  --dot-color: #585d6b;
+  --margin-red: #e11d48;
+  --page-label: #9da3af;
+  --shadow-alpha-1: rgba(0, 0, 0, 0.50);
+  --shadow-alpha-2: rgba(0, 0, 0, 0.25);
+  --spine-shadow: rgba(0, 0, 0, 0.55);
 }
 
 /* Base Body Application Surface */
