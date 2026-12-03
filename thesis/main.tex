@@ -208,6 +208,12 @@
     keepspaces=true
 }
 
+% Harvardský styl citací autor-rok dle ČSN ISO 690: (Autor, rok) + nečíslovaný seznam s předsazením
+\usepackage[round]{natbib}
+\setcitestyle{authoryear,round,semicolon,aysep={,},yysep={,}}
+\setlength{\bibhang}{1.5em}
+\setlength{\bibsep}{6pt}
+
 % Klikací hypertextové odkazy v PDF (bez rušivých rámečků)
 \usepackage[hypertexnames=false, hidelinks, unicode]{hyperref}
 
@@ -378,7 +384,7 @@ Teoretická část práce se věnuje rozboru klíčových konceptů, na nichž j
 V~oblasti softwaru pro zaznamenávání informací existují dva protichůdné přístupy k~organizaci pracovní plochy: neomezená prostorová plocha a~diskrétní stránkovaný dokument.
 
 \subsubsection{Koncept nekonečného plátna (ZUI)}
-Koncept nekonečného plátna vychází z~paradagmatu \textit{Zoomable User Interface} (ZUI), jehož teoretické základy položili Perlin a~Fox v~roce 1993 a~dále rozvinuli Bederson a~Hollan~\cite{bederson1994pad}. V~rozhraní ZUI není pracovní prostor omezen fyzickými hranicemi okna či listu papíru; scéna existuje v~souvislé dvourozměrné eukleidovské rovině $\mathbb{R}^2$. Uživatel se v~tomto prostoru pohybuje prostřednictvím dvou základních stupňů volnosti:
+Koncept nekonečného plátna vychází z~paradigmatu \textit{Zoomable User Interface} (ZUI), jehož teoretické základy položili Perlin a~Fox v~roce 1993 a~dále rozvinuli Bederson a~Hollan~\citep{bederson1994pad}. V~rozhraní ZUI není pracovní prostor omezen fyzickými hranicemi okna či listu papíru; scéna existuje v~souvislé dvourozměrné eukleidovské rovině $\mathbb{R}^2$. Uživatel se v~tomto prostoru pohybuje prostřednictvím dvou základních stupňů volnosti:
 \begin{itemize}
     \item \textbf{Posun (Panning):} Pohyb kamery v~osách $x$ a~$y$, která umožňuje plynule procházet obsah dokumentu.
     \item \textbf{Změna měřítka (Zooming):} Plynulá změna faktoru zvětšení, která umožňuje pracovat na různých úrovních detailu -- od globálního nadhledu nad celým projektem až po detailní mikroskopický zápis vzorců.
@@ -387,7 +393,7 @@ Koncept nekonečného plátna vychází z~paradagmatu \textit{Zoomable User Inte
 Výhodou ZUI je eliminace kognitivních bariér při brainstormingu, neboť uživatel není nucen předem odhadovat potřebný rozsah stránky.
 
 \subsubsection{Stránkovaný sešit a standard ISO 216}
-Zatímco ZUI exceluje při volném plánování, při systematickém studiu a~přípravě na výuku naráží na limity při exportu a~tisku. Školní materiály, testy a~pracovní listy se opírají o~mezinárodní standard ISO~216~\cite{iso216}, který definuje formátovou řadu A. Základní formát A0 má plochu přesně $1\text{ m}^2$ a~poměr stran $1 : \sqrt{2}$, což zaručuje, že při přeložení listu na polovinu zůstává poměr stran zachován (tzv. Lichtenbergův poměr). Nejrozšířenější školní formát A4 (rozměry $210 \times 297\text{ mm}$) je pro digitální poznámkový blok ideální jednotkou: poskytuje známé vizuální ohraničení, usnadňuje vkládání a~anotaci předloh v~PDF a~umožňuje přímý tisk bez nežádoucího ořezu.
+Zatímco ZUI exceluje při volném plánování, při systematickém studiu a~přípravě na výuku naráží na limity při exportu a~tisku. Školní materiály, testy a~pracovní listy se opírají o~mezinárodní standard ISO~216~\citep{iso216}, který definuje formátovou řadu A. Základní formát A0 má plochu přesně $1\text{ m}^2$ a~poměr stran $1 : \sqrt{2}$, což zaručuje, že při přeložení listu na polovinu zůstává poměr stran zachován (tzv. Lichtenbergův poměr). Nejrozšířenější školní formát A4 (rozměry $210 \times 297\text{ mm}$) je pro digitální poznámkový blok ideální jednotkou: poskytuje známé vizuální ohraničení, usnadňuje vkládání a~anotaci předloh v~PDF a~umožňuje přímý tisk bez nežádoucího ořezu.
 
 % ==============================================================================
 % 3 PRAKTICKÁ ČÁST
@@ -413,13 +419,13 @@ Zatímco ZUI exceluje při volném plánování, při systematickém studiu a~p�
 
 \begingroup
 \sloppy
-\renewcommand{\section}[2]{}%
+\renewcommand{\bibsection}{}%
 \begin{thebibliography}{99}
 
-    \bibitem{bederson1994pad}
+    \bibitem[Bederson a~Hollan(1994)]{bederson1994pad}
     BEDERSON, Benjamin B. a~James D. HOLLAN. Pad++: A~Zooming Graphical Interface for Exploring Alternate Interface Physics. In: \textit{Proceedings of the 7th Annual ACM Symposium on User Interface Software and Technology (UIST '94)} [online]. New York: ACM, 1994, s.~17--26 [cit. 2026-11-04]. ISBN 0-89791-657-3. Dostupné z: \url{https://doi.org/10.1145/192426.192435}
 
-    \bibitem{iso216}
+    \bibitem[ISO(2007)]{iso216}
     INTERNATIONAL ORGANIZATION FOR STANDARDIZATION. \textit{ISO 216:2007 Writing paper and certain classes of printed matter -- Trimmed sizes} [online]. Ženeva: ISO, 2007 [cit. 2026-11-04]. Dostupné z: \url{https://www.iso.org/standard/36631.html}
 
 \end{thebibliography}
