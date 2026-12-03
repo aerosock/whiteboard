@@ -17,6 +17,7 @@ dist-ssr
 *.fls
 *.fdb_latexmk
 *.lof
+*.lot
 *.out
 *.synctex.gz
 *.toc

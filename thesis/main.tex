@@ -173,7 +173,7 @@
 \usepackage[
     font={it},
     labelfont={it},
-    labelsep=colon,
+    labelsep=endash,
     justification=centering
 ]{caption}
 
@@ -333,9 +333,12 @@ digital notebook, virtual whiteboard, Tauri v2, Rust, React, TypeScript, HTML5 C
 % STRANA 7: OBSAH
 % ------------------------------------------------------------------------------
 \nadpismimoobsah{Obsah}
+\begingroup
+\setlength{\parskip}{3pt}
 \makeatletter
 \@starttoc{toc}
 \makeatother
+\endgroup
 
 \clearpage
 
@@ -349,9 +352,9 @@ Při studiu technických oborů a~programování běžné textové procesory jak
 
 Dostupné aplikace pro digitální poznámky však mají své slabiny. Většina nástrojů nenabízí verzi pro Linux a~zbytek bývá často postaven na frameworku Electron, což znamená vysokou spotřebu paměti RAM a~znatelnou odezvu při kreslení perem kvůli vestavěnému jádru Chromium. Komerční řešení navíc často vyžadují vytvoření online účtu a~ukládání veškerých dat do cloudu. Uživatel tak nemá své soubory plně pod kontrolou a~bez internetového připojení se k~nim nedostane.
 
-Prakticky jedinou rozšířenou aplikací, která se těmto problémům vyhýbá a~funguje nativně na Linuxu, je Xournal++. V~některých ohledech však zaostává za moderními digitálními sešity – chybí jí režim nekonečného plátna, neumožňuje spuštění v~prohlížeči a~její tradiční uživatelské rozhraní schovává řadu funkcí do větvených nabídek či drobných tlačítek, což při ovládání perem a~dotykem působí nepohodlně.
+Prakticky jedinou rozšířenou aplikací, která se těmto problémům vyhýbá a~funguje nativně na Linuxu, je Xournal++. Za moderními digitálními sešity však zaostává: chybí jí režim nekonečného plátna, nelze ji spustit v~prohlížeči a~její tradiční rozhraní schovává řadu funkcí do větvených nabídek či drobných tlačítek nepohodlných pro pero a~dotyk. V~delších relacích s~většími PDF dokumenty se navíc u~jejího jádra v~C++ projevují i~vážné problémy se stabilitou -- úniky paměti, pády aplikace a~občasné poškození ukládaných souborů.
 
-Tato práce se zabývá vývojem lehkého digitálního poznámkového bloku, který spojuje přívětivé rozhraní moderních aplikací s~rychlou a~efektivní Local-First filozofií programu Xournal++. Aplikace funguje jako desktopový program pro Linux a~Windows, lze ji však spustit i~ve webovém prohlížeči či na zařízeních se systémem Android. Projekt kombinuje nekonečnou plochu pro myšlenkové mapy se stránkovaným sešitem formátu A4. Poznámky se ukládají primárně lokálně na disk v~přenosném formátu. Součástí je také jednoduchý AI asistent, který pomáhá s~vysvětlením probírané látky nebo tvorbou procvičovacích otázek přímo z~obsahu sešitu.
+Tato práce se zabývá vývojem lehkého digitálního poznámkového bloku, který spojuje přívětivé rozhraní s~Local-First filozofií bez nestability jádra v~C++ i~paměťové režie Electronu. Využívá systémové WebView ve frameworku Tauri~v2 a~backend v~jazyce Rust, funguje na Linuxu, Windows, webu i~Androidu, kombinuje nekonečnou plochu s~formátem A4 a~doplňuje lokální sešity o~AI asistenta pro výuku.
 
 % ------------------------------------------------------------------------------
 % 1.1 CÍLE PRÁCE
@@ -373,7 +376,7 @@ Tato práce se zabývá vývojem lehkého digitálního poznámkového bloku, kt
 \section{Teoretická část}
 \label{sec:teoreticka_cast}
 
-Teoretická část práce se věnuje rozboru klíčových konceptů, na nichž je návrh aplikace vystavěn. Zahrnuje problematiku interakce člověka s~počítačem (HCI) v~prostředí digitálních poznámek, matematické principy počítačové 2D grafiky a~souřadnicových transformací, zásady architektury Local-First a~zhodnocení použitých technologií.
+Teoretická část práce se věnuje rozboru klíčových konceptů, na nichž je návrh aplikace vystavěn. Zahrnuje problematiku interakce člověka s~počítačem (HCI) v~prostředí digitálních poznámek, matematické principy počítačové 2D grafiky, zpracování digitálního inkoustu a~anotování dokumentů PDF, analýzu multiplatformních architektur, zásady přístupu Local-First a~pedagogické i~technické souvislosti multimodální umělé inteligence ve výuce.
 
 % ------------------------------------------------------------------------------
 % 2.1 DIGITÁLNÍ PRACOVNÍ PROSTORY A UŽIVATELSKÁ ROZHRANÍ
@@ -384,7 +387,7 @@ Teoretická část práce se věnuje rozboru klíčových konceptů, na nichž j
 V~oblasti softwaru pro zaznamenávání informací existují dva protichůdné přístupy k~organizaci pracovní plochy: neomezená prostorová plocha a~diskrétní stránkovaný dokument.
 
 \subsubsection{Koncept nekonečného plátna (ZUI)}
-Koncept nekonečného plátna vychází z~paradigmatu \textit{Zoomable User Interface} (ZUI), jehož teoretické základy položili Perlin a~Fox v~roce 1993 a~dále rozvinuli Bederson a~Hollan~\citep{bederson1994pad}. V~rozhraní ZUI není pracovní prostor omezen fyzickými hranicemi okna či listu papíru; scéna existuje v~souvislé dvourozměrné eukleidovské rovině $\mathbb{R}^2$. Uživatel se v~tomto prostoru pohybuje prostřednictvím dvou základních stupňů volnosti:
+Koncept nekonečného plátna vychází z~paradigmatu \textit{Zoomable User Interface} (ZUI), jehož teoretické základy položili Perlin a~Fox v~roce 1993~\citep{perlin1993pad} a~dále rozvinuli Bederson a~Hollan~\citep{bederson1994pad}. V~rozhraní ZUI není pracovní prostor omezen fyzickými hranicemi okna či listu papíru; scéna existuje v~souvislé dvourozměrné eukleidovské rovině $\mathbb{R}^2$. Uživatel se v~tomto prostoru pohybuje prostřednictvím dvou základních stupňů volnosti:
 \begin{itemize}
     \item \textbf{Posun (Panning):} Pohyb kamery v~osách $x$ a~$y$, která umožňuje plynule procházet obsah dokumentu.
     \item \textbf{Změna měřítka (Zooming):} Plynulá změna faktoru zvětšení, která umožňuje pracovat na různých úrovních detailu -- od globálního nadhledu nad celým projektem až po detailní mikroskopický zápis vzorců.
@@ -394,6 +397,239 @@ Výhodou ZUI je eliminace kognitivních bariér při brainstormingu, neboť uži
 
 \subsubsection{Stránkovaný sešit a standard ISO 216}
 Zatímco ZUI exceluje při volném plánování, při systematickém studiu a~přípravě na výuku naráží na limity při exportu a~tisku. Školní materiály, testy a~pracovní listy se opírají o~mezinárodní standard ISO~216~\citep{iso216}, který definuje formátovou řadu A. Základní formát A0 má plochu přesně $1\text{ m}^2$ a~poměr stran $1 : \sqrt{2}$, což zaručuje, že při přeložení listu na polovinu zůstává poměr stran zachován (tzv. Lichtenbergův poměr). Nejrozšířenější školní formát A4 (rozměry $210 \times 297\text{ mm}$) je pro digitální poznámkový blok ideální jednotkou: poskytuje známé vizuální ohraničení, usnadňuje vkládání a~anotaci předloh v~PDF a~umožňuje přímý tisk bez nežádoucího ořezu.
+
+\subsubsection{Ergonomie ovládání perem a dotykem}
+Kromě samotného prostorového uspořádání plátna zásadně ovlivňuje použitelnost digitálního sešitu také návrh ovládacích prvků. Klasické desktopové aplikace vycházejí z~paradigmatu WIMP (\textit{Windows, Icons, Menus, Pointer}), které počítá s~přesným ukazatelem myši a~klávesovými zkratkami. Při ručním psaní na dotykové obrazovce nebo grafickém tabletu se ale mění způsob interakce -- uživatel pracuje formou přímé manipulace a~potřebuje rychle přepínat mezi perem, zvýrazňovačem, gumou a~různými barvami, aniž by ztratil soustředění na zapisovanou látku.
+
+Pro vyhodnocení rychlosti ovládání se v~oboru interakce člověka s~počítačem používá Fittsův zákon, který v~roce 1954 formuloval psycholog Paul Fitts~\citep{wiki2026fitts}. Zákon vyjadřuje čas $MT$ potřebný k~rychlému přesunu ukazatele na cílový prvek jako logaritmickou funkci vzdálenosti $D$ ke středu cíle a~jeho šířky $W$ ve směru pohybu:
+\begin{equation}
+    MT = a + b \cdot \log_2\!\left(\frac{2D}{W}\right)
+    \label{eq:fitts}
+\end{equation}
+V~tomto vzorci jsou $a$ a~$b$ empirické konstanty závislé na konkrétním vstupním zařízení (myš, stylus, prst). Odsud také plynou dvě praktická pravidla pro návrh rozhraní poznámkového bloku: často používané nástroje musí mít dostatečně velkou aktivní plochu $W$ a~musí být umístěny v~krátké dosahové vzdálenosti $D$ nebo u~okrajů obrazovky, které přirozeně zastavují pohyb ukazatele a~efektivně zvětšují cílovou zónu~\citep{wiki2026fitts}.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{obrazky/xournalui.png}
+    \caption{Uživatelské rozhraní aplikace Xournal++}
+    \label{fig:xournal_ui}
+\end{figure}
+
+V~kontextu existujících open-source nástrojů pro Linux je tento rozdíl dobře patrný na příkladu aplikace Xournal++~\citep{xournalpp2026}. Přestože nabízí bohatou funkční výbavu pro anotace PDF, její tradiční rozhraní soustřeďuje desítky malých ikon a~velkých rozbalovacích nabídek (viz Obr.~\ref{fig:xournal_ui}). Takové rozložení ubírá vertikální prostor pracovní ploše a~při dotykovém ovládání zvyšuje riziko přehmatu. Spolu se samotnou ergonomii ovládání trpí aplikace i~provozní nestabilitou kvůli své nativní architektuře v~jazyce C++, což je blíže rozebráno v~kapitole~\ref{sec:teorie_architektura}. 
+
+Moderní digitální sešity proto preferují minimalistické plovoucí panely s~velkými tlačítky pro nejčastější akce (pero, guma, barvy, krok zpět), zatímco pokročilou konfiguraci odsouvají do strukturovaného okna nastavení mimo samotnou kreslicí plochu.
+
+% ------------------------------------------------------------------------------
+% 2.2 POČÍTAČOVÁ 2D GRAFIKA A ZPRACOVÁNÍ DIGITÁLNÍHO INKOUSTU
+% ------------------------------------------------------------------------------
+\subsection{Počítačová 2D grafika a zpracování digitálního inkoustu}
+\label{sec:teorie_2d_grafika}
+
+Aby digitální poznámkový blok věrohodně nahradil papírový sešit, musí reagovat na pohyb pera s~minimální odezvou a~udržet stabilní snímkovou frekvenci (typicky 60~FPS a~více) i~při tisících zapsaných tahů. Dosáhnout takové plynulosti vyžaduje vhodnou volbu reprezentace grafických dat, vykreslovacího modelu i~algoritmů pro zpracování vstupního signálu.
+
+\subsubsection{Vektorová reprezentace: HTML5 Canvas versus SVG}
+Digitální kresbu lze v~paměti uchovávat buď rastrově (jako mřížku pixelů pevného rozlišení), nebo vektorově (jako matematický popis bodů, křivek a~geometrických primitiv)~\citep{marschner2021graphics}. Pro interaktivní plátno s~plynulým zvětšováním (ZUI) je rastrové ukládání tahů nevhodné -- při přiblížení dochází k~viditelné pixelizaci, editace jednotlivých tahů (přesun, selektivní mazání objektů) je obtížná a~paměťová náročnost roste kvadraticky s~rozměry plochy. Vektorová reprezentace naopak uchovává každý tah jako uspořádanou posloupnost souřadnic a~stylových atributů (barva, tloušťka, průhlednost), díky čemuž zůstává kresba dokonale ostrá při libovolném přiblížení a~zabírá řádově méně paměti.
+
+Ve webových a~hybridních aplikacích existují dva hlavní technologické modely pro vykreslování 2D vektorových dat na obrazovku, které reprezentují odlišná grafická paradigmata: \textit{retained mode} (SVG) a~\textit{immediate mode} (HTML5 Canvas)~\citep{mdn2026canvas}. Standard SVG (\textit{Scalable Vector Graphics}) vytváří pro každou čáru či tvar samostatný uzel v~objektovém modelu dokumentu (DOM). Prohlížeč si udržuje celý graf scény v~paměti a~automaticky řeší přepočty rozložení i~události myši nad jednotlivými prvky. Tento přístup je pohodlný pro ikony či jednoduché diagramy, avšak při rozsahově větším sešitu s~tisíci samostatných tahů způsobuje přetížení stromu DOM, vysokou spotřebu operační paměti a~výrazné poklesy snímkové frekvence během posunu a~zoomování.
+
+Naproti tomu HTML5 Canvas pracuje v~okamžitém režimu (\textit{immediate mode})~\citep{mdn2026canvas}. Poskytuje jedinou rastrovou kreslicí plochu bez vnitřního stromu objektů; aplikace sama drží vektorovou geometrii ve vlastních datových strukturách a~v~každém snímku ji procedurálně překreslí příkazy 2D kontextu. Odpadá tím režie prohlížečového DOMu a~vykreslování škáluje na desítky tisíc tahů. Daní za vyšší výkon je nutnost implementovat vlastní detekci kolizí (\textit{hit-testing}) pro výběr a~mazání prvků. V~praxi se navíc výhodně používá vícevrstvé skládání (\textit{layering}): statické prvky (mřížka, podkladové stránky PDF, uložené tahy) leží v~hlavní vrstvě, zatímco právě kreslený tah se vykresluje v~samostatné rychlé náhledové vrstvě, takže během psaní není nutné překreslovat celý sešit v~každém snímku. Přehled klíčových rozdílů obou přístupů shrnuje Tab.~\ref{tab:svg_vs_canvas}.
+
+\begin{table}[htbp]
+    \centering
+    \caption{Srovnání vykreslovacích modelů SVG a HTML5 Canvas pro interaktivní plátno}
+    \label{tab:svg_vs_canvas}
+    \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+        \toprule
+        \textbf{Vlastnost} & \textbf{SVG (Retained Mode)} & \textbf{HTML5 Canvas (Immediate Mode)} \\
+        \midrule
+        Vnitřní struktura & XML uzly uložené přímo ve stromu DOM & Jediná bitmapa bez stromu objektů \\
+        \addlinespace[4pt]
+        Výkon při tisících tahů & Klesá kvůli přepočtům DOM a~stylů & Vysoký a~stabilní (nulová režie DOM) \\
+        \addlinespace[4pt]
+        Paměťová náročnost & Roste lineárně s~počtem uzlů DOM & Konstantní paměť pro plochu plátna \\
+        \addlinespace[4pt]
+        Interaktivita a~výběr & Nativní události prohlížeče nad prvky & Vyžaduje vlastní matematický hit-testing \\
+        \addlinespace[4pt]
+        Vhodnost pro ZUI sešit & Pouze menší schémata a~UI ikony & Ideální pro husté ruční poznámky v~60~FPS \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+\subsubsection{Souřadnicové transformace, HiDPI a optimalizace scény}
+Pro propojení nekonečné virtuální plochy s~fyzickým oknem aplikace je nutné rozlišovat dva souřadnicové systémy: \textit{světové souřadnice} (\textit{world space}), v~nichž jsou uloženy všechny tahy a~stránky dokumentu, a~\textit{obrazovkové souřadnice} (\textit{screen space}), které odpovídají pozici pixelů v~okně~\citep{marschner2021graphics}. Převod bodu $(x_w, y_w)$ ze světového prostoru na obrazovku při zvětšení $s$ a~posunu kamery $(t_x, t_y)$ lze v~homogenních souřadnicích popsat maticí 2D afinní transformace~\citep{marschner2021graphics}:
+\begin{equation}
+    \begin{pmatrix}
+        x_s \\
+        y_s \\
+        1
+    \end{pmatrix}
+    =
+    \begin{pmatrix}
+        s & 0 & t_x \\
+        0 & s & t_y \\
+        0 & 0 & 1
+    \end{pmatrix}
+    \begin{pmatrix}
+        x_w \\
+        y_w \\
+        1
+    \end{pmatrix}
+    =
+    \begin{pmatrix}
+        s \cdot x_w + t_x \\
+        s \cdot y_w + t_y \\
+        1
+    \end{pmatrix}.
+    \label{eq:affine}
+\end{equation}
+Při zaznamenávání tahů perem je naopak zapotřebí provést inverzní transformaci $x_w = (x_s - t_x) / s$ a~$y_w = (y_s - t_y) / s$, která převede souřadnice ukazatele zpět do souřadnic sešitu. Při zoomování kolečkem myši nebo dotykovým gestem (\textit{pinch-to-zoom}) se posun $(t_x, t_y)$ upravuje tak, aby světový bod ležící pod kurzorem zůstal vizuálně na stejném místě obrazovky, čímž se dosahuje přirozeného dojmu přiblížení ke zvolenému místu.
+
+Samostatnou technickou výzvou moderních notebooků a~tabletů jsou displeje s~vysokou hustotou pixelů (HiDPI / Retina). Prohlížeč v~nich pracuje s~logickými CSS pixely, které se mapují na více fyzických pixelů obrazovky v~poměru daném vlastností \texttt{window.devicePixelRatio} (DPR)~\citep{mdn2026canvas}. Pokud je vnitřní rozlišení prvku \texttt{<canvas>} nastaveno pouze podle CSS rozměrů bez vynásobení hodnotou DPR, prohlížeč výsledný rastr dodatečně roztáhne a~kreslené tahy i~text působí rozmazaně. Řešením je zvětšit vnitřní rastrovou mřížku plátna faktorem DPR při zachování původní CSS velikosti a~aplikovat odpovídající počáteční škálování vykreslovacího kontextu~\citep{mdn2026canvas}.
+
+S~rostoucím rozsahem sešitu nabývá na významu rovněž prostorová optimalizace vykreslování známá jako \textit{viewport culling} (ořezávání zorným polem)~\citep{marschner2021graphics}. Každému tahu se při vytvoření spočítá jeho minimální ohraničující obdélník (\textit{Axis-Aligned Bounding Box}, AABB). Před samotným vykreslením snímku vykreslovací jádro otestuje průnik obdélníku každého objektu s~aktuálně viditelným výřezem kamery a~prvky ležící zcela mimo obrazovku vůbec neposílá do grafického kontextu. Díky tomu zůstává doba vykreslení snímku závislá pouze na hustotě viditelné části plátna, nikoliv na celkové délce celého sešitu.
+
+\subsubsection{Snímání vstupu, stabilizace signálu a vykreslování křivek}
+Moderní webová rozhraní sjednocují obsluhu myši, dotykové obrazovky i~aktivního stylusu prostřednictvím rozhraní \textit{Pointer Events}~\citep{mdn2026pointer}. Oproti starším odděleným událostem pro myš a~dotyk přináší jednotný datový model včetně identifikace typu vstupu (\texttt{pointerType}) a~doplňkových parametrů pera (přítlak, náklon). Pro plynulé ruční psaní je však zásadní i~zpracování zahuštěných událostí. Aby prohlížeč nezahltil hlavní vlákno, slučuje rychlé pohyby ukazatele mezi dvěma vykreslovacími snímky do jediné události \texttt{pointermove}, čímž se ztrácejí mezilehlé body a~rychlé oblouky se deformují v~hranaté lomené čáry. Rozhraní Pointer Events tento problém řeší metodou \texttt{getCoalescedEvents()}, která zpřístupňuje všechny vynechané dílčí vzorky zachycené hardwarem od posledního snímku~\citep{mdn2026pointer}.
+
+Surová data ze snímače však trpí dvěma opačnými neduhy: při pomalém a~precizním psaní se v~signálu projevuje jemný třes ruky a~kvantizační šum senzoru (\textit{jitter}), zatímco agresivní vyhlazování klouzavým průměrem vnáší při rychlém tahu citelné zpoždění (\textit{lag}), kdy inkoust viditelně zaostává za hrotem pera. Elegantní řešení tohoto kompromisu představuje adaptivní filtr \textit{1\texteuro{} Filter} (\textit{One-Euro Filter}), který navrhli Casiez, Roussel a~Vogel~\citep{casiez2012oneeuro}. Jde o~jednoduchý dolnopropustný filtr prvního řádu, jehož mezní frekvence $f_c$ se dynamicky přizpůsobuje okamžité rychlosti pohybu kurzoru: při pomalém pohybu zůstává mezní frekvence nízká (čímž účinně potlačuje chvění ruky), a~jakmile uživatel zrychlí tah, mezní frekvence úměrně vzroste, takže filtr minimalizuje fázové zpoždění~\citep{casiez2012oneeuro}.
+
+Navzorkované a~stabilizované body je nakonec potřeba spojit do opticky plynulé křivky. Přímé spojování bodů úsečkami vytváří při nižší hustotě vzorků nebo větším přiblížení znatelné zlomy. V~2D počítačové grafice se proto hojně využívají parametrické Bézierovy křivky~\citep{wiki2026bezier}. Pro digitální inkoust je výpočetně nejefektivnější kvadratická Bézierova křivka definovaná třemi body -- počátečním bodem $P_0$, řídicím bodem $P_1$ a~koncovým bodem $P_2$ -- pro parametr $t \in [0, 1]$:
+\begin{equation}
+    B(t) = (1 - t)^2 P_0 + 2(1 - t)t P_1 + t^2 P_2.
+    \label{eq:bezier}
+\end{equation}
+U~souvislého tahu se postupuje metodou středových bodů (\textit{midpoint interpolation}): jednotlivé zaznamenané vzorky slouží jako řídicí body $P_1$, zatímco počáteční a~koncové body segmentů leží vždy ve středech mezi sousedními vzorky. Tím je zaručena spojitost prvních derivací ($C^1$ hladkost) bez ostrých přechodů mezi segmenty při zachování jednotné středové osy tahu~\citep{wiki2026bezier}. Alternativním přístupem k~renderování digitálního inkoustu je polygonální teselace obrysu proměnlivé tloušťky simulující přítlak a~rychlost kaligrafického pera, kterou reprezentuje například knihovna \textit{perfect-freehand}~\citep{ruiz2024perfectfreehand}. Pro technické poznámky, schémata a~následné geometrické úpravy má však sjednocená středová kvadratická křivka výhodu v~konzistentní šířce čáry i~vizuální shodě mezi náhledem a~uloženým tahem.
+
+\subsubsection{Zjednodušení křivek a geometrická regularizace tvarů}
+Studenti technických oborů na digitálním plátně kromě textu a~rovnic často kreslí diagramy, osy souřadnic, kružnice, obdélníky či vývojové bloky. Ruční nákres takových prvků bývá nepřesný, a~moderní aplikace proto nabízejí algoritmickou pomoc při zjednodušování a~regularizaci tvarů. Prvním krokem analýzy ručního tahu bývá redukce nadbytečných bodů lomené čáry, k~čemuž se standardně používá Ramerův--Douglasův--Peuckerův algoritmus~\citep{wiki2026rdp}. Algoritmus rekurzivně propojí krajní body úseku přímkou a~vyhledá vnitřní bod s~největší kolmou vzdáleností od této přímky. Pokud vzdálenost nepřekročí zvolený práh tolerance $\varepsilon$, všechny mezilehlé body se zahodí; v~opačném případě se lomená čára v~tomto bodě rozdělí a~postup se opakuje pro obě poloviny~\citep{wiki2026rdp}. Výsledkem je čistá geometrická kostra zbavená drobného šumu, z~níž lze spolehlivě odečíst skutečné vrcholy polygonu.
+
+Na zjednodušenou křivku navazuje heuristická klasifikace geometrických primitiv, která podle poměru délky tahu ke vzdálenosti krajních bodů, míry uzavřenosti křivky, rozptylu poloměrů od těžiště a~počtu výrazných rohů rozpoznává základní tvary -- úsečky, kružnice, elipsy, trojúhelníky a~čtyřúhelníky. Z~hlediska uživatelského zážitku (UX) je vhodné rozlišovat dva komplementární režimy aplikace takové úpravy:
+\begin{itemize}
+    \item \textbf{Jemná automatická regularizace:} Plynule přitáhne hotový tah směrem k~rozpoznanému ideálnímu tvaru podle uživatelem nastavené intenzity, aniž by násilně měnila charakter běžného rukopisu.
+    \item \textbf{Záměrné přichycení (\textit{Hold-to-Snap}):} Pokud uživatel na konci tahu krátce přidrží pero na místě (např. po dobu kolem 400~ms), signalizuje tím jednoznačný záměr nahradit náčrt přesným geometrickým tvarem s~okamžitou vizuální zpětnou vazbou ještě před zvednutím hrotu.
+\end{itemize}
+Kombinace adaptivního vyhlazování vstupu a~volitelné geometrické regularizace tak umožňuje plynule psát přirozený text a~zároveň bez přepínání nástrojů kreslit přehledná schémata a~grafy.
+
+% ------------------------------------------------------------------------------
+% 2.3 FORMÁT PDF A PRINCIPY VRSTVENÝCH ANOTACÍ
+% ------------------------------------------------------------------------------
+\subsection{Formát PDF a principy vrstvených anotací}
+\label{sec:teorie_pdf}
+
+Významnou část studijních materiálů na středních i~vysokých školách tvoří přednáškové prezentace, pracovní listy, sbírky příkladů a~skripta distribuovaná ve formátu PDF (\textit{Portable Document Format}). Schopnost tyto podklady plynule načítat a~doplňovat vlastními ručními poznámkami je proto klíčovým požadavkem na moderní digitální sešit.
+
+\subsubsection{Standard PDF (ISO 32000) a jeho význam ve výuce}
+Formát PDF vyvinula v~roce 1993 společnost Adobe Systems s~cílem zajistit vizuálně identické zobrazení dokumentu napříč různými operačními systémy, hardwarem i~tiskárnami~\citep{wiki2026pdf}. V~roce 2008 přešla správa specifikace pod Mezinárodní organizaci pro normalizaci jako otevřený standard ISO~32000-1, jehož současnou generaci představuje revize ISO~32000-2:2020 (PDF~2.0)~\citep{iso32000, wiki2026pdf}. Na rozdíl od přeformátovatelných textových formátů (např. HTML či DOCX) ukládá PDF pevný popis rozvržení každé stránky -- včetně přesných vektorových drah, vložených písem, matematické sazby i~rastrových obrázků. Právě tato neměnnost sazby z~něj činí ideální podklad pro výuku, protože student i~vyučující vidí vzorce, grafy a~čísla stránek vždy na stejném místě bez ohledu na použité zařízení.
+
+\subsubsection{Vykreslování v prohlížeči a nedestruktivní anotování}
+Ve webových a~hybridních aplikacích je pro zobrazování souborů PDF bez závislosti na externích zásuvných modulech či systémových prohlížečích zavedeným standardem open-source knihovna \textit{PDF.js} vyvíjená organizací Mozilla~\citep{mozilla2026pdfjs}. PDF.js parsuje binární strukturu dokumentu přímo v~JavaScriptu a~jednotlivé stránky vykresluje pomocí standardního HTML5 Canvasu v~izolovaném prostředí prohlížeče či WebView~\citep{mozilla2026pdfjs}. Díky možnosti řídit cílové měřítko při rastrování lze stránky vykreslovat s~ohledem na aktuální DPR displeje tak, aby drobný text zůstal ostrý i~při přiblížení.
+
+Při ručním vpisování poznámek do importovaného PDF existují dva základní přístupy k~ukládání dat:
+\begin{itemize}
+    \item \textbf{Destruktivní modifikace souboru:} Přímý zápis nových grafických objektů či rastrových úprav do původního PDF. Jakmile jsou úpravy uloženy a~sloučeny do obsahu stránky, bývá jejich pozdější selektivní mazání nebo posouvání obtížné a~původní předloha se nevratně mění.
+    \item \textbf{Nedestruktivní vrstvený model (\textit{overlay}):} Původní stránky PDF zůstávají uzamčeny v~podkladové vrstvě, zatímco veškeré uživatelské tahy, zvýraznění a~poznámky se ukládají odděleně jako vektorové objekty v~souřadnicovém prostoru dané stránky.
+\end{itemize}
+Nedestruktivní vrstvený model je pro digitální sešit jednoznačně výhodnější: původní dokument zůstává nedotčen, student může své poznámky kdykoliv mazat gumou bez poškození podkladového textu, a~v~případě potřeby lze obě vrstvy čistě sloučit až v~okamžiku exportu či tisku.
+
+% ------------------------------------------------------------------------------
+% 2.4 ARCHITEKTURA MULTIPLATFORMNÍCH APLIKACÍ A VOLBA TECHNOLOGIÍ
+% ------------------------------------------------------------------------------
+\subsection{Architektura multiplatformních aplikací a volba technologií}
+\label{sec:teorie_architektura}
+
+Jedním ze stěžejních cílů práce je zajistit provoz aplikace na operačních systémech Linux a~Windows při zachování možnosti spuštění ve webovém prohlížeči i~na zařízeních se systémem Android. Vývoj oddělených nativních aplikací pro každou platformu zvlášť (např. GTK/C++ pro Linux, WinUI pro Windows a~Kotlin pro Android) by vyžadoval násobné úsilí při udržování shodného chování i~vzhledu. Moderní vývoj proto volí hybridní architektury sdílející uživatelské rozhraní postavené na webových standardech.
+
+\subsubsection{Hybridní desktopové frameworky: Electron versus Tauri v2}
+V~oblasti hybridních desktopových aplikací byl dlouhodobě nejpoužívanějším řešením framework \textit{Electron} \citep{electron2026}. Jeho architektura vychází z~víceprocesového modelu prohlížeče Chromium kombinovaného s~běhovým prostředím Node.js: jeden hlavní proces (\textit{Main Process}) obsluhuje systémové prostředky a~správu oken, zatímco každé okno běží v~odděleném vykreslovacím procesu (\textit{Renderer Process}) komunikujícím s~hlavním procesem prostřednictvím zpráv IPC a~přednačítacích skriptů (\textit{preload}) \citep{electron2026}. Hlavní výhodou Electronu je naprosto shodné vykreslovací jádro na všech operačních systémech; zásadní nevýhodou je však nutnost přibalovat celý prohlížeč Chromium i~runtime Node.js ke každé aplikaci. Výsledkem jsou instalační balíčky o~velikosti přesahující 100~MB a~spotřeba operační paměti RAM, která i~u~jednoduché aplikace běžně šplhá ke stovkám megabajtů.
+
+Alternativní moderní přístup představuje framework \textit{Tauri~v2}, který nahrazuje vestavěné jádro Chromium nativním vykreslovacím prvkem (\textit{WebView}) operačního systému -- na Windows využívá WebView2, na Linuxu WebKitGTK a~na macOS či mobilních platformách systémové WebView prostřednictvím knihoven \textit{WRY} a~\textit{TAO}~\citep{tauri2026}. Systémové jádro aplikace (\textit{Core}) není napsáno v~JavaScriptu nad Node.js, nýbrž v~kompilovaném jazyce Rust. Uživatelské rozhraní běžící ve WebView nemá přímý přístup k~souborovému systému ani k~operačnímu systému; veškerá komunikace probíhá výhradně asynchronním předáváním serializovaných zpráv přes vrstvu IPC pomocí příkazů (\texttt{invoke}) a~událostí~\citep{tauri2026}.
+
+Tauri~v2 navíc zavádí přísný bezpečnostní model založený na principu nejmenších oprávnění prostřednictvím tzv. \textit{Capabilities}~\citep{tauri2026}. Přístup ke všem systémovým pluginům (např. čtení a~zápis na disk) je ve výchozím stavu zablokován a~vývojář musí v~konfiguračních souborech explicitně vymezit, které konkrétní okno smí volat jaké příkazy a~nad jakým rozsahem cest (\textit{scopes}). Současně druhá generace Tauri rozšiřuje podporu i~na mobilní platformy Android a~iOS ze stejného základního projektu~\citep{tauri2026}. Klíčové rozdíly mezi oběma frameworky přehledně srovnává Tab.~\ref{tab:electron_vs_tauri}.
+
+\begin{table}[htbp]
+    \centering
+    \caption{Architektonické srovnání multiplatformních frameworků Electron a Tauri v2}
+    \label{tab:electron_vs_tauri}
+    \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+        \toprule
+        \textbf{Kritérium} & \textbf{Electron} & \textbf{Tauri v2} \\
+        \midrule
+        Vykreslovací jádro & Přibalené jádro Chromium v~každé aplikaci & Nativní systémové WebView (WebKitGTK, WebView2, WKWebView) \\
+        \addlinespace[4pt]
+        Backendový runtime & Node.js (interpretovaný / JIT JavaScript) & Nativně kompilovaný kód v~jazyce Rust \\
+        \addlinespace[4pt]
+        Velikost balíčku a~RAM & Vyšší nároky (často 100+~MB balíček, stovky MB RAM) & Nízká režie (jednotky až nižší desítky MB) \\
+        \addlinespace[4pt]
+        Bezpečnostní model & Izolace kontextu a~preload skripty & Granulární oprávnění (\textit{Capabilities}) a~omezení rozsahů \\
+        \addlinespace[4pt]
+        Cílové platformy & Desktop (Windows, Linux, macOS) & Desktop i~mobilní platformy (Android, iOS) + web \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+\subsubsection{Klientská a systémová vrstva (React, TypeScript a Rust)}
+Pro samotnou tvorbu klientského uživatelského rozhraní v~rámci WebView i~webového prohlížeče se uplatňuje trojice technologií React, TypeScript a~Vite. Knihovna \textit{React} staví na deklarativním a~komponentovém modelu, v~němž je rozhraní popsáno jako funkce aplikačního stavu~\citep{react2026}. Oddělení stavové správy UI (panely nástrojů, správa sešitů, okno nastavení, panel AI asistenta) od nízkoúrovňového vykreslovacího jádra v~HTML5 Canvasu udržuje kód přehledný a~dobře rozšiřitelný. Jazyk \textit{TypeScript} rozšiřuje JavaScript o~statický typový systém kontrolovaný již při překladu, což zásadně snižuje riziko běhových chyb při manipulaci se složitějšími datovými strukturami sešitů, souřadnic a~stavů nástrojů~\citep{typescript2026}. Rychlý lokální vývoj a~optimalizované sestavení produkčního balíčku zajišťuje nástroj \textit{Vite}, který využívá nativní ES moduly a~okamžitou aktualizaci modulů za běhu (\textit{Hot Module Replacement})~\citep{vite2026}.
+
+Systémovou část desktopové aplikace obstarává jazyk \textit{Rust}~\citep{rust2026}. Právě spojení vestavěného systémového WebView s~jazykem Rust řeší typické slabiny klasických nativních aplikací napsaných v~C++, jakou je například Xournal++~\citep{xournalpp2026}. U~těchto programů vyžaduje správa paměti nad knihovnami GTK, Cairo a~Poppler ruční alokaci a~uvolňování objektů; při delší práci s~rozsáhlými soubory PDF či rychlém přibližování tak v~praxi dochází k~únikům paměti (prudkému růstu spotřeby RAM), pádům aplikace (\textit{segmentation fault}) a~při nečekaném ukončení uprostřed ukládání i~k~poškození komprimovaných XML souborů \texttt{.xopp}~\citep{xournalpp2026}.
+
+V~architektuře Tauri~v2 je naproti tomu veškeré uživatelské rozhraní a~vykreslování plátna izolováno uvnitř standardního systémového WebView s~automatickou správou paměti, čímž odpadá celá třída ručních paměťových chyb grafické vrstvy. Zároveň backend v~jazyce Rust garantuje paměťovou a~vláknovou bezpečnost už v~době kompilace pomocí modelu vlastnictví (\textit{ownership}) a~vypůjčování (\textit{borrowing}), a~to bez nutnosti nasazovat automatický správce paměti (\textit{garbage collector})~\citep{rust2026}. Zápisy sešitů na disk tak probíhají s~nízkou režií a~vysokou stabilitou, přičemž lze snadno použít atomické ukládání (zápis do dočasného souboru s~následným přejmenováním), které chrání poznámky před poškozením i~při neočekávaném pádu systému.
+
+% ------------------------------------------------------------------------------
+% 2.5 ARCHITEKTURA LOCAL-FIRST A DATOVÁ PERZISTENCE
+% ------------------------------------------------------------------------------
+\subsection{Architektura Local-First a datová perzistence}
+\label{sec:teorie_local_first}
+
+Způsob, jakým poznámková aplikace ukládá a~vlastní uživatelská data, má přímý dopad na rychlost práce, soukromí i~dlouhodobou dostupnost studijních materiálů. V~současné praxi proti sobě stojí tradiční cloudový model (\textit{Cloud-First}) a~moderní filozofie \textit{Local-First}.
+
+\subsubsection{Principy softwaru Local-First}
+Většina populárních komerčních aplikací pro digitální poznámky dnes funguje jako webová služba (SaaS), kde autoritativní kopie dat leží na vzdálených serverech provozovatele. Tento model vyžaduje registraci uživatelského účtu, vnáší síťovou latenci do běžných operací a~při výpadku připojení (např. ve školní učebně či při cestování) omezuje nebo zcela znemožňuje přístup k~sešitům. Závažným rizikem je rovněž závislost na dodavateli (\textit{vendor lock-in}): změna cenové politiky nebo ukončení služby může studenta odříznout od let vlastních poznámek.
+
+Jako reakci na tato omezení definovali výzkumníci laboratoře Ink \& Switch (Kleppmann, Wiggins, van Hardenberg a~McGranaghan) koncept \textit{Local-First softwaru}~\citep{kleppmann2019localfirst}. Základní myšlenkou je, že primárním a~plnohodnotným zdrojem pravdy jsou data uložená přímo v~zařízení uživatele, zatímco síť a~cloud plní pouze podpůrnou roli volitelné zálohy či synchronizace. Autoři vymezují sedm ideálů tohoto přístupu, z~nichž pro studijní aplikaci jsou stěžejní zejména nulové zpoždění při práci s~lokálními daty, plná funkčnost bez internetu, přímé vlastnictví a~kontrola nad vlastními soubory a~dlouhodobá čitelnost dokumentů nezávisle na existenci původního serveru~\citep{kleppmann2019localfirst}. Zásadní rozdíly obou paradigmat shrnuje Tab.~\ref{tab:cloud_vs_local}.
+
+\begin{table}[htbp]
+    \centering
+    \caption{Srovnání architektonických přístupů Cloud-First a Local-First}
+    \label{tab:cloud_vs_local}
+    \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+        \toprule
+        \textbf{Vlastnost} & \textbf{Cloud-First (SaaS)} & \textbf{Local-First} \\
+        \midrule
+        Primární úložiště dat & Vzdálený server provozovatele služby & Lokální disk / úložiště v~zařízení uživatele \\
+        \addlinespace[4pt]
+        Provoz bez internetu & Omezený nebo zcela nemožný & Plnohodnotný offline provoz bez omezení \\
+        \addlinespace[4pt]
+        Uživatelský účet & Zpravidla povinná registrace a~přihlášení & Není nutný pro lokální práci se sešity \\
+        \addlinespace[4pt]
+        Vlastnictví a~životnost & Riziko \textit{vendor lock-in} a~ukončení služby & Plná kontrola nad přenosnými soubory \\
+        \addlinespace[4pt]
+        Odezva při ukládání & Závislá na kvalitě síťového připojení & Okamžitá (lokální I/O bez síťové latence) \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+\subsubsection{Přenosné datové formáty a strategie ukládání}
+Aby byla zajištěna skutečná přenositelnost poznámek mezi zařízeními i~operačními systémy, je vhodné oddělit samotný formát sešitu od uzavřené databáze konkrétní aplikace. Osvědčeným standardem pro strukturovanou serializaci vektorových dat, metadat stránek a~nastavení je textový formát \textit{JSON} (\textit{JavaScript Object Notation}), standardizovaný specifikací RFC~8259~\citep{bray2017json}. JSON je jazykově nezávislý, čitelný pro člověka i~strojově, nativně podporovaný jak v~TypeScriptu, tak v~Rustu, a~umožňuje snadno verzovat schéma dokumentu při přidávání nových funkcí.
+
+V~hybridní aplikaci se liší technická realizace lokálního úložiště podle prostředí běhu. V~desktopové verzi nad Tauri lze sešity ukládat přímo jako samostatné přenosné soubory na souborový systém uživatele, což přirozeně umožňuje zálohování i~volitelnou synchronizaci přes libovolnou stávající službu (např. Syncthing, Nextcloud, Google Drive či repozitář Git) bez nutnosti provozovat vlastní proprietární cloud. Ve webovém prohlížeči, který nemá přímý neomezený přístup k~disku, slouží k~trvalému offline ukládání objemnějších dat (včetně importovaných dokumentů PDF a~rozsáhlých sešitů) asynchronní prohlížečová databáze \textit{IndexedDB}~\citep{mdn2026indexeddb}. Pro pokročilé scénáře souběžné týmové editace v~reálném čase pak literatura k~Local-First zmiňuje bezkolizní replikované datové struktury CRDT (\textit{Conflict-free Replicated Data Types}), které dovolují slučovat souběžné úpravy bez centrálního autoritativního serveru~\citep{kleppmann2019localfirst}. Pro osobní studijní poznámkový blok však plně postačuje přenosný souborový model s~volitelnou synchronizací složky, který udržuje architekturu jednoduchou, spolehlivou a~snadno přenosnou.
+
+% ------------------------------------------------------------------------------
+% 2.6 MULTIMODÁLNÍ UMĚLÁ INTELIGENCE A PODPORA VÝUKY
+% ------------------------------------------------------------------------------
+\subsection{Multimodální umělá inteligence a podpora výuky}
+\label{sec:teorie_ai}
+
+Posledním pilířem navrhovaného systému je integrace inteligentního studijního asistenta přímo do pracovního prostředí poznámkového bloku. Aby byl takový nástroj při studiu technických předmětů skutečně přínosný, musí řešit jak technický problém porozumění ručně psaným grafickým poznámkám, tak pedagogickou otázku, jak studentovi pomáhat bez nahrazování vlastního přemýšlení.
+
+\subsubsection{Velké jazykové modely a multimodální zpracování obrazu}
+Současnou generaci systémů generativní umělé inteligence tvoří velké jazykové modely (LLM -- \textit{Large Language Models}) založené na architektuře neuronové sítě \textit{Transformer}, kterou v~roce 2017 představili Vaswani a~kolektiv~\citep{vaswani2017attention, wiki2026llm}. Mechanismus vlastní pozornosti (\textit{self-attention}) umožňuje těmto modelům zachytit složité kontextové vazby napříč dlouhými pasážemi textu a~generovat srozumitelná vysvětlení, shrnutí i~ukázky kódu~\citep{wiki2026llm}.
+
+Čistě textové jazykové modely však při práci s~ručně psaným digitálním sešitem narážejí na zásadní bariéru. Student technického oboru nezapisuje pouze prostý text, ale také složité matematické zlomky, matice, elektrická schémata, grafy funkcí či vývojové diagramy. Převod takového obsahu do textového dotazu pomocí odděleného OCR systému bývá nespolehlivý a~často ztrácí prostorovou strukturu výpočtu. Tento limit odstraňují nativně multimodální modely typu \textit{Vision-Language} (např. modely řady Google Gemini dostupné přes Gemini API), které dokážou v~jediném kontextovém vstupu zpracovat současně textovou instrukci i~rastrový obraz~\citep{googleai2026gemini}. Díky tomu lze vybranou oblast plátna či celou stránku sešitu vyexportovat do obrázku, odeslat modelu spolu s~kontextovým promptem a~získat přímou analýzu ručně psaného postupu, nalezení chyby v~odvození nebo vysvětlení schématu bez ručního přepisování~\citep{googleai2026gemini}.
+
+\subsubsection{Pedagogické principy, aktivní vybavování a limity AI}
+Z~pedagogického pohledu záleží přínos AI asistenta především na tom, jakou formou studenta vede. Kognitivní psychologie dlouhodobě prokazuje, že pasivní opakované pročítání poznámek vyvolává pouze iluzi znalosti a~vede k~rychlému zapomínání. Přelomový výzkum Roedigera a~Karpickeho prokázal tzv. \textit{efekt testování} (\textit{testing effect}) a~sílu aktivního vybavování (\textit{active recall}): studenti, kteří si látku procvičují aktivním vyvoláváním z~paměti prostřednictvím kontrolních otázek, dosahují po několika dnech a~týdnech výrazně vyšší míry zapamatování než studenti, kteří stejný čas strávili opakovaným čtením textu~\citep{roediger2006testing}.
+
+Integrace AI asistenta přímo do sešitu umožňuje princip aktivního vybavování automatizovat -- model dokáže z~aktuálně zapsané látky okamžitě vygenerovat cílené procvičovací otázky nebo navést studenta k~řešení formou sokratovského dialogu (postupnými nápovědami namísto prostého prozrazení konečného výsledku). Jak zároveň upozorňují Kasneci a~kolektiv ve své studii zaměřené na využití velkých jazykových modelů ve vzdělávání, vedle personalizovaného vysvětlování a~úspory času je nutné brát v~úvahu i~zásadní rizika~\citep{kasneci2023chatgpt}: jazykové modely mohou generovat fakticky nesprávná tvrzení či chybnou algebru (tzv. \textit{halucinace}), přebírat zkreslení z~trénovacích dat a~při nevhodném používání podporovat pasivní spoléhání na automatické odpovědi. AI asistent v~poznámkovém bloku proto musí být koncipován jako interaktivní studijní pomůcka podporující kritické myšlení a~vlastní ověřování výsledků, nikoliv jako bezchybná autorita~\citep{kasneci2023chatgpt}.
 
 % ==============================================================================
 % 3 PRAKTICKÁ ČÁST
@@ -425,8 +661,89 @@ Zatímco ZUI exceluje při volném plánování, při systematickém studiu a~p�
     \bibitem[Bederson a~Hollan(1994)]{bederson1994pad}
     BEDERSON, Benjamin B. a~James D. HOLLAN. Pad++: A~Zooming Graphical Interface for Exploring Alternate Interface Physics. In: \textit{Proceedings of the 7th Annual ACM Symposium on User Interface Software and Technology (UIST '94)} [online]. New York: ACM, 1994, s.~17--26 [cit. 2026-11-04]. ISBN 0-89791-657-3. Dostupné z: \url{https://doi.org/10.1145/192426.192435}
 
+    \bibitem[Bray(2017)]{bray2017json}
+    BRAY, Tim, ed. \textit{The JavaScript Object Notation (JSON) Data Interchange Format: RFC 8259} [online]. Internet Engineering Task Force (IETF), 2017 [cit. 2026-12-03]. Dostupné z: \url{https://www.rfc-editor.org/rfc/rfc8259.html}
+
+    \bibitem[Casiez et~al.(2012)]{casiez2012oneeuro}
+    CASIEZ, Géry, Nicolas ROUSSEL a~Daniel VOGEL. 1\texteuro{} Filter: A~Simple Speed-based Low-pass Filter for Noisy Input in Interactive Systems. In: \textit{Proceedings of the SIGCHI Conference on Human Factors in Computing Systems (CHI '12)} [online]. New York: ACM, 2012, s.~2527--2530 [cit. 2026-12-03]. ISBN 978-1-4503-1015-4. Dostupné z: \url{https://doi.org/10.1145/2207676.2208639}
+
+    \bibitem[Electron(2026)]{electron2026}
+    ELECTRON. \textit{Process Model -- Electron Documentation} [online]. OpenJS Foundation, 2026 [cit. 2026-12-03]. Dostupné z: \url{https://www.electronjs.org/docs/latest/tutorial/process-model}
+
+    \bibitem[Google AI(2026)]{googleai2026gemini}
+    GOOGLE AI FOR DEVELOPERS. \textit{Image understanding -- Gemini API Documentation} [online]. Google, 2026 [cit. 2026-12-03]. Dostupné z: \url{https://ai.google.dev/gemini-api/docs/image-understanding}
+
     \bibitem[ISO(2007)]{iso216}
     INTERNATIONAL ORGANIZATION FOR STANDARDIZATION. \textit{ISO 216:2007 Writing paper and certain classes of printed matter -- Trimmed sizes} [online]. Ženeva: ISO, 2007 [cit. 2026-11-04]. Dostupné z: \url{https://www.iso.org/standard/36631.html}
+
+    \bibitem[ISO(2020)]{iso32000}
+    INTERNATIONAL ORGANIZATION FOR STANDARDIZATION. \textit{ISO 32000-2:2020 Document management -- Portable document format -- Part 2: PDF 2.0} [online]. Ženeva: ISO, 2020 [cit. 2026-12-03]. Dostupné z: \url{https://www.iso.org/standard/75839.html}
+
+    \bibitem[Kasneci et~al.(2023)]{kasneci2023chatgpt}
+    KASNECI, Enkelejda et~al. ChatGPT for good? On opportunities and challenges of large language models for education. \textit{Learning and Individual Differences} [online]. 2023, roč.~103, 102274 [cit. 2026-12-03]. ISSN 1041-6080. Dostupné z: \url{https://doi.org/10.1016/j.lindif.2023.102274}
+
+    \bibitem[Kleppmann et~al.(2019)]{kleppmann2019localfirst}
+    KLEPPMANN, Martin, Adam WIGGINS, Peter VAN HARDENBERG a~Mark MCGRANAGHAN. Local-first software: you own your data, in spite of the cloud. In: \textit{Proceedings of the 2019 ACM SIGPLAN International Symposium on New Ideas, New Paradigms, and Reflections on Programming and Software (Onward! 2019)} [online]. New York: ACM, 2019, s.~154--178 [cit. 2026-12-03]. Dostupné z: \url{https://www.inkandswitch.com/local-first/}
+
+    \bibitem[Marschner a~Shirley(2021)]{marschner2021graphics}
+    MARSCHNER, Steve a~Peter SHIRLEY. \textit{Fundamentals of Computer Graphics}. 5.~vyd. Boca Raton: A~K~Peters/CRC Press, 2021. ISBN 978-0-367-50503-5.
+
+    \bibitem[MDN(2026a)]{mdn2026canvas}
+    MDN WEB DOCS. \textit{Canvas API} [online]. Mozilla Corporation, 2026a [cit. 2026-12-03]. Dostupné z: \url{https://developer.mozilla.org/en-US/docs/Web/API/Canvas_API}
+
+    \bibitem[MDN(2026b)]{mdn2026indexeddb}
+    MDN WEB DOCS. \textit{IndexedDB API} [online]. Mozilla Corporation, 2026b [cit. 2026-12-03]. Dostupné z: \url{https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API}
+
+    \bibitem[MDN(2026c)]{mdn2026pointer}
+    MDN WEB DOCS. \textit{Pointer events} [online]. Mozilla Corporation, 2026c [cit. 2026-12-03]. Dostupné z: \url{https://developer.mozilla.org/en-US/docs/Web/API/Pointer_events}
+
+    \bibitem[Mozilla(2026)]{mozilla2026pdfjs}
+    MOZILLA. \textit{PDF.js: A~general-purpose, web standards-based platform for parsing and rendering PDFs} [online]. Mozilla, 2026 [cit. 2026-12-03]. Dostupné z: \url{https://mozilla.github.io/pdf.js/}
+
+    \bibitem[Perlin a~Fox(1993)]{perlin1993pad}
+    PERLIN, Ken a~David FOX. Pad: An Alternative Approach to the Computer Interface. In: \textit{Proceedings of the 20th Annual Conference on Computer Graphics and Interactive Techniques (SIGGRAPH '93)} [online]. New York: ACM, 1993, s.~57--64 [cit. 2026-12-03]. ISBN 0-89791-601-8. Dostupné z: \url{https://doi.org/10.1145/166117.166125}
+
+    \bibitem[React(2026)]{react2026}
+    REACT. \textit{React Documentation} [online]. Meta Open Source, 2026 [cit. 2026-12-03]. Dostupné z: \url{https://react.dev/}
+
+    \bibitem[Roediger a~Karpicke(2006)]{roediger2006testing}
+    ROEDIGER, Henry L. a~Jeffrey D. KARPICKE. Test-Enhanced Learning: Taking Memory Tests Improves Long-Term Retention. \textit{Psychological Science} [online]. 2006, roč.~17, č.~3, s.~249--255 [cit. 2026-12-03]. ISSN 0956-7976. Dostupné z: \url{https://doi.org/10.1111/j.1467-9280.2006.01693.x}
+
+    \bibitem[Ruiz(2024)]{ruiz2024perfectfreehand}
+    RUIZ, Steve. \textit{perfect-freehand: Draw perfect pressure-sensitive freehand lines} [online]. GitHub, 2024 [cit. 2026-12-03]. Dostupné z: \url{https://github.com/steveruizok/perfect-freehand}
+
+    \bibitem[Rust(2026)]{rust2026}
+    RUST PROJECT. \textit{The Rust Programming Language} [online]. Rust Foundation, 2026 [cit. 2026-12-03]. Dostupné z: \url{https://www.rust-lang.org/}
+
+    \bibitem[Tauri Programme(2026)]{tauri2026}
+    TAURI PROGRAMME. \textit{Tauri 2.0 Documentation -- Architecture and Security} [online]. Tauri Programme within The Commons Conservancy, 2026 [cit. 2026-12-03]. Dostupné z: \url{https://v2.tauri.app/}
+
+    \bibitem[TypeScript(2026)]{typescript2026}
+    TYPESCRIPT. \textit{TypeScript: JavaScript With Syntax For Types} [online]. Microsoft, 2026 [cit. 2026-12-03]. Dostupné z: \url{https://www.typescriptlang.org/}
+
+    \bibitem[Vaswani et~al.(2017)]{vaswani2017attention}
+    VASWANI, Ashish et~al. Attention Is All You Need. In: \textit{Advances in Neural Information Processing Systems (NeurIPS 2017)} [online]. 2017 [cit. 2026-12-03]. Dostupné z: \url{https://arxiv.org/abs/1706.03762}
+
+    \bibitem[Vite(2026)]{vite2026}
+    VITE. \textit{Vite: Next Generation Frontend Tooling} [online]. VoidZero / Vite Contributors, 2026 [cit. 2026-12-03]. Dostupné z: \url{https://vite.dev/}
+
+    \bibitem[Wikipedia(2026a)]{wiki2026bezier}
+    WIKIPEDIA. \textit{Bézier curve} [online]. Wikipedia: The Free Encyclopedia, 2026a [cit. 2026-12-03]. Dostupné z: \url{https://en.wikipedia.org/wiki/Bezier_curve}
+
+    \bibitem[Wikipedia(2026b)]{wiki2026fitts}
+    WIKIPEDIA. \textit{Fitts's law} [online]. Wikipedia: The Free Encyclopedia, 2026b [cit. 2026-12-03]. Dostupné z: \url{https://en.wikipedia.org/wiki/Fitts's_law}
+
+    \bibitem[Wikipedia(2026c)]{wiki2026llm}
+    WIKIPEDIA. \textit{Large language model} [online]. Wikipedia: The Free Encyclopedia, 2026c [cit. 2026-12-03]. Dostupné z: \url{https://en.wikipedia.org/wiki/Large_language_model}
+
+    \bibitem[Wikipedia(2026d)]{wiki2026pdf}
+    WIKIPEDIA. \textit{PDF} [online]. Wikipedia: The Free Encyclopedia, 2026d [cit. 2026-12-03]. Dostupné z: \url{https://en.wikipedia.org/wiki/PDF}
+
+    \bibitem[Wikipedia(2026e)]{wiki2026rdp}
+    WIKIPEDIA. \textit{Ramer--Douglas--Peucker algorithm} [online]. Wikipedia: The Free Encyclopedia, 2026e [cit. 2026-12-03]. Dostupné z: \url{https://en.wikipedia.org/wiki/Ramer-Douglas-Peucker_algorithm}
+
+    \bibitem[Xournal++(2026)]{xournalpp2026}
+    XOURNAL++. \textit{Xournal++: Open-source hand note-taking software with PDF annotation support} [online]. Xournal++ Contributors, 2026 [cit. 2026-12-03]. Dostupné z: \url{https://xournalpp.github.io/}
 
 \end{thebibliography}
 \endgroup
