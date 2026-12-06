@@ -425,14 +425,14 @@ Moderní digitální sešity proto preferují minimalistické plovoucí panely s
 \subsection{Počítačová 2D grafika a zpracování digitálního inkoustu}
 \label{sec:teorie_2d_grafika}
 
-Aby digitální poznámkový blok věrohodně nahradil papírový sešit, musí reagovat na pohyb pera s~minimální odezvou a~udržet stabilní snímkovou frekvenci (typicky 60~FPS a~více) i~při tisících zapsaných tahů. Dosáhnout takové plynulosti vyžaduje vhodnou volbu reprezentace grafických dat, vykreslovacího modelu i~algoritmů pro zpracování vstupního signálu.
+Aby digitální poznámkový blok věrohodně nahradil papírový sešit, musí reagovat na pohyb pera s~minimální odezvou a~udržet stabilní snímkovou frekvenci (typicky 60~FPS a~více) i~při tisících zapsaných tahů. Taková plynulost vyžaduje vhodnou volbu reprezentace grafických dat, vykreslovacího modelu i~algoritmů pro zpracování vstupního signálu.
 
 \subsubsection{Vektorová reprezentace: HTML5 Canvas versus SVG}
 Digitální kresbu lze v~paměti uchovávat buď rastrově (jako mřížku pixelů pevného rozlišení), nebo vektorově (jako matematický popis bodů, křivek a~geometrických primitiv)~\citep{marschner2021graphics}. Pro interaktivní plátno s~plynulým zvětšováním (ZUI) je rastrové ukládání tahů nevhodné -- při přiblížení dochází k~viditelné pixelizaci, editace jednotlivých tahů (přesun, selektivní mazání objektů) je obtížná a~paměťová náročnost roste kvadraticky s~rozměry plochy. Vektorová reprezentace naopak uchovává každý tah jako uspořádanou posloupnost souřadnic a~stylových atributů (barva, tloušťka, průhlednost), díky čemuž zůstává kresba dokonale ostrá při libovolném přiblížení a~zabírá řádově méně paměti.
 
-Ve webových a~hybridních aplikacích existují dva hlavní technologické modely pro vykreslování 2D vektorových dat na obrazovku, které reprezentují odlišná grafická paradigmata: \textit{retained mode} (SVG) a~\textit{immediate mode} (HTML5 Canvas)~\citep{mdn2026canvas}. Standard SVG (\textit{Scalable Vector Graphics}) vytváří pro každou čáru či tvar samostatný uzel v~objektovém modelu dokumentu (DOM). Prohlížeč si udržuje celý graf scény v~paměti a~automaticky řeší přepočty rozložení i~události myši nad jednotlivými prvky. Tento přístup je pohodlný pro ikony či jednoduché diagramy, avšak při rozsahově větším sešitu s~tisíci samostatných tahů způsobuje přetížení stromu DOM, vysokou spotřebu operační paměti a~výrazné poklesy snímkové frekvence během posunu a~zoomování.
+Ve webových a~hybridních aplikacích existují dva hlavní technologické modely pro vykreslování 2D vektorových dat na obrazovku, které reprezentují odlišná grafická paradigmata: \textit{retained mode} (SVG) a~\textit{immediate mode} (HTML5 Canvas)~\citep{mdn2026canvas}. Standard SVG (\textit{Scalable Vector Graphics}) vytváří pro každou čáru či tvar samostatný uzel v~objektovém modelu dokumentu (DOM). Prohlížeč si udržuje celý graf scény v~paměti a~automaticky řeší přepočty rozložení i~události myši nad jednotlivými prvky. Tento přístup je pohodlný pro ikony nebo jednoduché diagramy, při rozsahově větším sešitu s~tisíci samostatných tahů ale způsobuje přetížení stromu DOM, vysokou spotřebu operační paměti a~výrazný pokles FPS během posunu a~zoomování.
 
-Naproti tomu HTML5 Canvas pracuje v~okamžitém režimu (\textit{immediate mode})~\citep{mdn2026canvas}. Poskytuje jedinou rastrovou kreslicí plochu bez vnitřního stromu objektů; aplikace sama drží vektorovou geometrii ve vlastních datových strukturách a~v~každém snímku ji procedurálně překreslí příkazy 2D kontextu. Odpadá tím režie prohlížečového DOMu a~vykreslování škáluje na desítky tisíc tahů. Daní za vyšší výkon je nutnost implementovat vlastní detekci kolizí (\textit{hit-testing}) pro výběr a~mazání prvků. V~praxi se navíc výhodně používá vícevrstvé skládání (\textit{layering}): statické prvky (mřížka, podkladové stránky PDF, uložené tahy) leží v~hlavní vrstvě, zatímco právě kreslený tah se vykresluje v~samostatné rychlé náhledové vrstvě, takže během psaní není nutné překreslovat celý sešit v~každém snímku. Přehled klíčových rozdílů obou přístupů shrnuje Tab.~\ref{tab:svg_vs_canvas}.
+Naproti tomu HTML5 Canvas pracuje v~okamžitém režimu (\textit{immediate mode})~\citep{mdn2026canvas}. Poskytuje jedinou rastrovou kreslicí plochu bez vnitřního stromu objektů; aplikace sama drží vektorovou geometrii ve vlastních datových strukturách a~v~každém snímku ji procedurálně překreslí příkazy 2D kontextu. Odpadá tím režie prohlížečového DOMu a~vykreslování škáluje na desítky tisíc tahů. Daní za vyšší výkon je nutnost implementovat vlastní detekci kolizí (\textit{hit-testing}) pro výběr a~mazání prvků. V~praxi se navíc výhodně používá vícevrstvé skládání (\textit{layering}): statické prvky (mřížka, podkladové stránky PDF, uložené tahy) leží v~hlavní vrstvě, zatímco právě kreslený tah se vykresluje v~samostatné rychlé náhledové vrstvě, takže během psaní není nutné překreslovat celý sešit v~každém snímku. Přehled klíčových rozdílů obou přístupů shrnuje Tabulka~\ref{tab:svg_vs_canvas}.
 
 \begin{table}[htbp]
     \centering
@@ -456,33 +456,17 @@ Naproti tomu HTML5 Canvas pracuje v~okamžitém režimu (\textit{immediate mode}
 \end{table}
 
 \subsubsection{Souřadnicové transformace, HiDPI a optimalizace scény}
-Pro propojení nekonečné virtuální plochy s~fyzickým oknem aplikace je nutné rozlišovat dva souřadnicové systémy: \textit{světové souřadnice} (\textit{world space}), v~nichž jsou uloženy všechny tahy a~stránky dokumentu, a~\textit{obrazovkové souřadnice} (\textit{screen space}), které odpovídají pozici pixelů v~okně~\citep{marschner2021graphics}. Převod bodu $(x_w, y_w)$ ze světového prostoru na obrazovku při zvětšení $s$ a~posunu kamery $(t_x, t_y)$ lze v~homogenních souřadnicích popsat maticí 2D afinní transformace~\citep{marschner2021graphics}:
+Pro propojení nekonečné virtuální plochy s~fyzickým oknem aplikace je nutné rozlišovat dva souřadnicové systémy: \textit{světové souřadnice} (\textit{world space}), v~nichž jsou trvale uloženy všechny tahy a~stránky dokumentu, a~\textit{obrazovkové souřadnice} (\textit{screen space}), které udávají aktuální pozici pixelů v~okně~\citep{marschner2021graphics}. Převod bodu $(x_w, y_w)$ ze světového prostoru na obrazovku při zvětšení $s$ a~posunu kamery $(t_x, t_y)$ spočívá pouze ve vynásobení měřítkem a~přičtení posunu~\citep{marschner2021graphics}:
 \begin{equation}
-    \begin{pmatrix}
-        x_s \\
-        y_s \\
-        1
-    \end{pmatrix}
-    =
-    \begin{pmatrix}
-        s & 0 & t_x \\
-        0 & s & t_y \\
-        0 & 0 & 1
-    \end{pmatrix}
-    \begin{pmatrix}
-        x_w \\
-        y_w \\
-        1
-    \end{pmatrix}
-    =
-    \begin{pmatrix}
-        s \cdot x_w + t_x \\
-        s \cdot y_w + t_y \\
-        1
-    \end{pmatrix}.
-    \label{eq:affine}
+    x_s = s \cdot x_w + t_x, \qquad y_s = s \cdot y_w + t_y.
+    \label{eq:world_to_screen}
 \end{equation}
-Při zaznamenávání tahů perem je naopak zapotřebí provést inverzní transformaci $x_w = (x_s - t_x) / s$ a~$y_w = (y_s - t_y) / s$, která převede souřadnice ukazatele zpět do souřadnic sešitu. Při zoomování kolečkem myši nebo dotykovým gestem (\textit{pinch-to-zoom}) se posun $(t_x, t_y)$ upravuje tak, aby světový bod ležící pod kurzorem zůstal vizuálně na stejném místě obrazovky, čímž se dosahuje přirozeného dojmu přiblížení ke zvolenému místu.
+Při zaznamenávání tahů perem je naopak zapotřebí převést souřadnice kurzoru z~obrazovky zpět do souřadnic sešitu opačným výpočtem -- nejprve se odečte posun kamery a~výsledek se vydělí zvětšením:
+\begin{equation}
+    x_w = \frac{x_s - t_x}{s}, \qquad y_w = \frac{y_s - t_y}{s}.
+    \label{eq:screen_to_world}
+\end{equation}
+Při zoomování kolečkem myši nebo dotykovým gestem (\textit{pinch-to-zoom}) se posun $(t_x, t_y)$ přepočítá tak, aby světový bod ležící pod kurzorem zůstal na obrazovce na stejném místě, čímž se dosahuje přirozeného dojmu přiblížení ke zvolenému místu.
 
 Samostatnou technickou výzvou moderních notebooků a~tabletů jsou displeje s~vysokou hustotou pixelů (HiDPI / Retina). Prohlížeč v~nich pracuje s~logickými CSS pixely, které se mapují na více fyzických pixelů obrazovky v~poměru daném vlastností \texttt{window.devicePixelRatio} (DPR)~\citep{mdn2026canvas}. Pokud je vnitřní rozlišení prvku \texttt{<canvas>} nastaveno pouze podle CSS rozměrů bez vynásobení hodnotou DPR, prohlížeč výsledný rastr dodatečně roztáhne a~kreslené tahy i~text působí rozmazaně. Řešením je zvětšit vnitřní rastrovou mřížku plátna faktorem DPR při zachování původní CSS velikosti a~aplikovat odpovídající počáteční škálování vykreslovacího kontextu~\citep{mdn2026canvas}.
 
@@ -688,13 +672,13 @@ Integrace AI asistenta přímo do sešitu umožňuje princip aktivního vybavov�
     \bibitem[Marschner a~Shirley(2021)]{marschner2021graphics}
     MARSCHNER, Steve a~Peter SHIRLEY. \textit{Fundamentals of Computer Graphics}. 5.~vyd. Boca Raton: A~K~Peters/CRC Press, 2021. ISBN 978-0-367-50503-5.
 
-    \bibitem[MDN(2026a)]{mdn2026canvas}
+    \bibitem[Mozilla Developer Network(2026)]{mdn2026canvas}
     MDN WEB DOCS. \textit{Canvas API} [online]. Mozilla Corporation, 2026a [cit. 2026-12-03]. Dostupné z: \url{https://developer.mozilla.org/en-US/docs/Web/API/Canvas_API}
 
-    \bibitem[MDN(2026b)]{mdn2026indexeddb}
+    \bibitem[Mozilla Developer Network(2026)]{mdn2026indexeddb}
     MDN WEB DOCS. \textit{IndexedDB API} [online]. Mozilla Corporation, 2026b [cit. 2026-12-03]. Dostupné z: \url{https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API}
 
-    \bibitem[MDN(2026c)]{mdn2026pointer}
+    \bibitem[Mozilla Developer Network(2026)]{mdn2026pointer}
     MDN WEB DOCS. \textit{Pointer events} [online]. Mozilla Corporation, 2026c [cit. 2026-12-03]. Dostupné z: \url{https://developer.mozilla.org/en-US/docs/Web/API/Pointer_events}
 
     \bibitem[Mozilla(2026)]{mozilla2026pdfjs}
