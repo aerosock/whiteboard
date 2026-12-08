@@ -507,18 +507,18 @@ Kombinace adaptivního vyhlazování vstupu a~volitelné geometrické regulariza
 \subsection{Formát PDF a principy vrstvených anotací}
 \label{sec:teorie_pdf}
 
-Významnou část studijních materiálů na středních i~vysokých školách tvoří přednáškové prezentace, pracovní listy, sbírky příkladů a~skripta distribuovaná ve formátu PDF (\textit{Portable Document Format}). Schopnost tyto podklady plynule načítat a~doplňovat vlastními ručními poznámkami je proto klíčovým požadavkem na moderní digitální sešit.
+PDF je jednim z nejpopularnejsich formatu pro uschovavani a sdileni ruznych prezentaci, pracovnich listu, sbirek a ucebnic, proto moznost jej prohlizet a upravovat je pro tento typ aplikace zasadni
 
 \subsubsection{Standard PDF (ISO 32000) a jeho význam ve výuce}
-Formát PDF vyvinula v~roce 1993 společnost Adobe Systems s~cílem zajistit vizuálně identické zobrazení dokumentu napříč různými operačními systémy, hardwarem i~tiskárnami~\citep{wiki2026pdf}. V~roce 2008 přešla správa specifikace pod Mezinárodní organizaci pro normalizaci jako otevřený standard ISO~32000-1, jehož současnou generaci představuje revize ISO~32000-2:2020 (PDF~2.0)~\citep{iso32000, wiki2026pdf}. Na rozdíl od přeformátovatelných textových formátů (např. HTML či DOCX) ukládá PDF pevný popis rozvržení každé stránky -- včetně přesných vektorových drah, vložených písem, matematické sazby i~rastrových obrázků. Právě tato neměnnost sazby z~něj činí ideální podklad pro výuku, protože student i~vyučující vidí vzorce, grafy a~čísla stránek vždy na stejném místě bez ohledu na použité zařízení.
+Formát PDF vyvinula v~roce 1993 společnost Adobe Systems s~cílem zajistit vizuálně identické zobrazení dokumentu napříč různými operačními systémy, hardwarem i~tiskárnami~\citep{wiki2026pdf}. V~roce 2008 přešla správa specifikace pod Mezinárodní organizaci pro normalizaci jako otevřený standard ISO~32000-1, jehož současnou generaci představuje revize ISO~32000-2:2020 (PDF~2.0)~\citep{iso32000, wiki2026pdf}. Na rozdíl od přeformátovatelných textových formátů (např. HTML či DOCX) ukládá PDF pevný popis rozvržení každé stránky -- včetně přesných vektorových drah, vložených písem, matematické sazby i~rastrových obrázků. Právě toto je hlavnim duvodem proc pdf je nejuniverzalnejsi format pro sdileni souboru - otevira se a zobrazuje uplne stejne v kazdem programu a na kazdem zarizeni ktere nakladani s PDF podporuje.
 
 \subsubsection{Vykreslování v prohlížeči a nedestruktivní anotování}
 Ve webových a~hybridních aplikacích je pro zobrazování souborů PDF bez závislosti na externích zásuvných modulech či systémových prohlížečích zavedeným standardem open-source knihovna \textit{PDF.js} vyvíjená organizací Mozilla~\citep{mozilla2026pdfjs}. PDF.js parsuje binární strukturu dokumentu přímo v~JavaScriptu a~jednotlivé stránky vykresluje pomocí standardního HTML5 Canvasu v~izolovaném prostředí prohlížeče či WebView~\citep{mozilla2026pdfjs}. Díky možnosti řídit cílové měřítko při rastrování lze stránky vykreslovat s~ohledem na aktuální DPR displeje tak, aby drobný text zůstal ostrý i~při přiblížení.
 
 Při ručním vpisování poznámek do importovaného PDF existují dva základní přístupy k~ukládání dat:
 \begin{itemize}
-    \item \textbf{Destruktivní modifikace souboru:} Přímý zápis nových grafických objektů či rastrových úprav do původního PDF. Jakmile jsou úpravy uloženy a~sloučeny do obsahu stránky, bývá jejich pozdější selektivní mazání nebo posouvání obtížné a~původní předloha se nevratně mění.
-    \item \textbf{Nedestruktivní vrstvený model (\textit{overlay}):} Původní stránky PDF zůstávají uzamčeny v~podkladové vrstvě, zatímco veškeré uživatelské tahy, zvýraznění a~poznámky se ukládají odděleně jako vektorové objekty v~souřadnicovém prostoru dané stránky.
+    \item \textbf{Destruktivní modifikace souboru:} Přímý zápis nových grafických objektů či rastrových úprav do původního PDF. Jakmile jsou úpravy uloženy a~sloučeny do obsahu stránky, původní předloha se nevratně mění.
+    \item \textbf{Nedestruktivní vrstvený model (\textit{overlay}):} Původní stránky PDF zůstávají uzamčeny v~zadni vrstvě, zatímco veškeré uživatelské tahy, zvýraznění a~poznámky se ukládají odděleně jako overlay a kazda z vrstev muze byt upravena nezavisle.
 \end{itemize}
 Nedestruktivní vrstvený model je pro digitální sešit jednoznačně výhodnější: původní dokument zůstává nedotčen, student může své poznámky kdykoliv mazat gumou bez poškození podkladového textu, a~v~případě potřeby lze obě vrstvy čistě sloučit až v~okamžiku exportu či tisku.
 
@@ -531,15 +531,15 @@ Nedestruktivní vrstvený model je pro digitální sešit jednoznačně výhodn�
 Jedním ze stěžejních cílů práce je zajistit provoz aplikace na operačních systémech Linux a~Windows při zachování možnosti spuštění ve webovém prohlížeči i~na zařízeních se systémem Android. Vývoj oddělených nativních aplikací pro každou platformu zvlášť (např. GTK/C++ pro Linux, WinUI pro Windows a~Kotlin pro Android) by vyžadoval násobné úsilí při udržování shodného chování i~vzhledu. Moderní vývoj proto volí hybridní architektury sdílející uživatelské rozhraní postavené na webových standardech.
 
 \subsubsection{Hybridní desktopové frameworky: Electron versus Tauri v2}
-V~oblasti hybridních desktopových aplikací byl dlouhodobě nejpoužívanějším řešením framework \textit{Electron} \citep{electron2026}. Jeho architektura vychází z~víceprocesového modelu prohlížeče Chromium kombinovaného s~běhovým prostředím Node.js: jeden hlavní proces (\textit{Main Process}) obsluhuje systémové prostředky a~správu oken, zatímco každé okno běží v~odděleném vykreslovacím procesu (\textit{Renderer Process}) komunikujícím s~hlavním procesem prostřednictvím zpráv IPC a~přednačítacích skriptů (\textit{preload}) \citep{electron2026}. Hlavní výhodou Electronu je naprosto shodné vykreslovací jádro na všech operačních systémech; zásadní nevýhodou je však nutnost přibalovat celý prohlížeč Chromium i~runtime Node.js ke každé aplikaci. Výsledkem jsou instalační balíčky o~velikosti přesahující 100~MB a~spotřeba operační paměti RAM, která i~u~jednoduché aplikace běžně šplhá ke stovkám megabajtů.
+V~oblasti hybridních desktopových aplikací byl dlouhodobě nejpoužívanějším řešením framework \textit{Electron} \citep{electron2026}. Jeho architektura je postavena na zaklade prohlizece Chromium od Google bezicim na Node.js: jeden hlavní proces (\textit{Main Process}) obsluhuje systémové prostředky a~správu oken, zatímco každé okno běží v~odděleném vykreslovacím procesu (\textit{Renderer Process}) komunikujícím s~hlavním procesem prostřednictvím zpráv IPC a~přednačítacích skriptů (\textit{preload}) \citep{electron2026}. Hlavní výhodou Electronu je naprosto shodné vykreslovací jádro na všech operačních systémech; zásadní nevýhodou je však nutnost přibalovat celý prohlížeč Chromium i~runtime Node.js ke každé aplikaci. Výsledkem jsou instalační balíčky o~velikosti přesahující 100~MB a~spotřeba operační paměti RAM, která i~u~jednoduché aplikace běžně šplhá ke stovkám megabajtů.
 
-Alternativní moderní přístup představuje framework \textit{Tauri~v2}, který nahrazuje vestavěné jádro Chromium nativním vykreslovacím prvkem (\textit{WebView}) operačního systému -- na Windows využívá WebView2, na Linuxu WebKitGTK a~na macOS či mobilních platformách systémové WebView prostřednictvím knihoven \textit{WRY} a~\textit{TAO}~\citep{tauri2026}. Systémové jádro aplikace (\textit{Core}) není napsáno v~JavaScriptu nad Node.js, nýbrž v~kompilovaném jazyce Rust. Uživatelské rozhraní běžící ve WebView nemá přímý přístup k~souborovému systému ani k~operačnímu systému; veškerá komunikace probíhá výhradně asynchronním předáváním serializovaných zpráv přes vrstvu IPC pomocí příkazů (\texttt{invoke}) a~událostí~\citep{tauri2026}.
+Alternativní moderní přístup představuje framework \textit{Tauri~v2}, který nahrazuje jádro Chromium nativním vykreslovacím prvkem (\textit{WebView}) operačního systému -- na Windows využívá WebView2, na Linuxu WebKitGTK a~na macOS či mobilních platformách systémové WebView prostřednictvím knihoven \textit{WRY} a~\textit{TAO}. Systémové jádro aplikace (\textit{Core}) není napsáno v~JavaScriptu nad Node.js, nýbrž v~kompilovaném jazyce Rust. Uživatelské rozhraní běžící ve WebView nemá přímý přístup k~souborovému systému ani k~operačnímu systému; veškerá komunikace probíhá výhradně asynchronním předáváním serializovaných zpráv přes vrstvu IPC pomocí příkazů a~událostí~\citep{tauri2026}.
 
-Tauri~v2 navíc zavádí přísný bezpečnostní model založený na principu nejmenších oprávnění prostřednictvím tzv. \textit{Capabilities}~\citep{tauri2026}. Přístup ke všem systémovým pluginům (např. čtení a~zápis na disk) je ve výchozím stavu zablokován a~vývojář musí v~konfiguračních souborech explicitně vymezit, které konkrétní okno smí volat jaké příkazy a~nad jakým rozsahem cest (\textit{scopes}). Současně druhá generace Tauri rozšiřuje podporu i~na mobilní platformy Android a~iOS ze stejného základního projektu~\citep{tauri2026}. Klíčové rozdíly mezi oběma frameworky přehledně srovnává Tab.~\ref{tab:electron_vs_tauri}.
+Tauri~v2 navíc zavádí přísný bezpečnostní model založený na principu nejmenších oprávnění prostřednictvím tzv. \textit{Capabilities}~\citep{tauri2026}. Přístup ke všem systémovým pluginům (např. čtení a~zápis na disk) je ve výchozím stavu zablokován a~vývojář musí v~konfiguračních souborech explicitně vymezit, které konkrétní okno smí volat jaké příkazy a~nad jakým rozsahem cest. Druhá generace Tauri také rozšiřuje podporu i~na mobilní platformy Android a~iOS ze stejného základního projektu~\citep{tauri2026}. Klíčové rozdíly mezi oběma frameworky přehledně srovnává Tab.~\ref{tab:electron_vs_tauri}.
 
 \begin{table}[htbp]
     \centering
-    \caption{Architektonické srovnání multiplatformních frameworků Electron a Tauri v2}
+    \caption{Architekturní srovnání multiplatformních frameworků Electron a Tauri v2}
     \label{tab:electron_vs_tauri}
     \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
         \toprule
@@ -551,8 +551,6 @@ Tauri~v2 navíc zavádí přísný bezpečnostní model založený na principu n
         \addlinespace[4pt]
         Velikost balíčku a~RAM & Vyšší nároky (často 100+~MB balíček, stovky MB RAM) & Nízká režie (jednotky až nižší desítky MB) \\
         \addlinespace[4pt]
-        Bezpečnostní model & Izolace kontextu a~preload skripty & Granulární oprávnění (\textit{Capabilities}) a~omezení rozsahů \\
-        \addlinespace[4pt]
         Cílové platformy & Desktop (Windows, Linux, macOS) & Desktop i~mobilní platformy (Android, iOS) + web \\
         \bottomrule
     \end{tabularx}
@@ -563,6 +561,13 @@ Pro samotnou tvorbu klientského uživatelského rozhraní v~rámci WebView i~we
 
 Systémovou část desktopové aplikace obstarává jazyk \textit{Rust}~\citep{rust2026}. Právě spojení vestavěného systémového WebView s~jazykem Rust řeší typické slabiny klasických nativních aplikací napsaných v~C++, jakou je například Xournal++~\citep{xournalpp2026}. U~těchto programů vyžaduje správa paměti nad knihovnami GTK, Cairo a~Poppler ruční alokaci a~uvolňování objektů; při delší práci s~rozsáhlými soubory PDF či rychlém přibližování tak v~praxi dochází k~únikům paměti (prudkému růstu spotřeby RAM), pádům aplikace (\textit{segmentation fault}) a~při nečekaném ukončení uprostřed ukládání i~k~poškození komprimovaných XML souborů \texttt{.xopp}~\citep{xournalpp2026}.
 
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\textwidth]{obrazky/xournalmemleak.png}
+    \caption{Přiklad incidentu s unikem pameti v Xournal++}
+    \label{fig:xournal_leak}
+\end{figure}
+
 V~architektuře Tauri~v2 je naproti tomu veškeré uživatelské rozhraní a~vykreslování plátna izolováno uvnitř standardního systémového WebView s~automatickou správou paměti, čímž odpadá celá třída ručních paměťových chyb grafické vrstvy. Zároveň backend v~jazyce Rust garantuje paměťovou a~vláknovou bezpečnost už v~době kompilace pomocí modelu vlastnictví (\textit{ownership}) a~vypůjčování (\textit{borrowing}), a~to bez nutnosti nasazovat automatický správce paměti (\textit{garbage collector})~\citep{rust2026}. Zápisy sešitů na disk tak probíhají s~nízkou režií a~vysokou stabilitou, přičemž lze snadno použít atomické ukládání (zápis do dočasného souboru s~následným přejmenováním), které chrání poznámky před poškozením i~při neočekávaném pádu systému.
 
 % ------------------------------------------------------------------------------
@@ -571,12 +576,12 @@ V~architektuře Tauri~v2 je naproti tomu veškeré uživatelské rozhraní a~vyk
 \subsection{Architektura Local-First a datová perzistence}
 \label{sec:teorie_local_first}
 
-Způsob, jakým poznámková aplikace ukládá a~vlastní uživatelská data, má přímý dopad na rychlost práce, soukromí i~dlouhodobou dostupnost studijních materiálů. V~současné praxi proti sobě stojí tradiční cloudový model (\textit{Cloud-First}) a~moderní filozofie \textit{Local-First}.
+Způsob, jakým poznámková aplikace ukládá a~vlastní uživatelská data, má přímý dopad na rychlost práce, soukromí i~dlouhodobou dostupnost studijních materiálů. V~současném vývoji proti sobě stojí dnes převažující cloudový model (\textit{Cloud-First}) a~přístup \textit{Local-First}, který navazuje na tradiční lokální práci se soubory a~kombinuje ji s~možnostmi moderní synchronizace.
 
 \subsubsection{Principy softwaru Local-First}
 Většina populárních komerčních aplikací pro digitální poznámky dnes funguje jako webová služba (SaaS), kde autoritativní kopie dat leží na vzdálených serverech provozovatele. Tento model vyžaduje registraci uživatelského účtu, vnáší síťovou latenci do běžných operací a~při výpadku připojení (např. ve školní učebně či při cestování) omezuje nebo zcela znemožňuje přístup k~sešitům. Závažným rizikem je rovněž závislost na dodavateli (\textit{vendor lock-in}): změna cenové politiky nebo ukončení služby může studenta odříznout od let vlastních poznámek.
 
-Jako reakci na tato omezení definovali výzkumníci laboratoře Ink \& Switch (Kleppmann, Wiggins, van Hardenberg a~McGranaghan) koncept \textit{Local-First softwaru}~\citep{kleppmann2019localfirst}. Základní myšlenkou je, že primárním a~plnohodnotným zdrojem pravdy jsou data uložená přímo v~zařízení uživatele, zatímco síť a~cloud plní pouze podpůrnou roli volitelné zálohy či synchronizace. Autoři vymezují sedm ideálů tohoto přístupu, z~nichž pro studijní aplikaci jsou stěžejní zejména nulové zpoždění při práci s~lokálními daty, plná funkčnost bez internetu, přímé vlastnictví a~kontrola nad vlastními soubory a~dlouhodobá čitelnost dokumentů nezávisle na existenci původního serveru~\citep{kleppmann2019localfirst}. Zásadní rozdíly obou paradigmat shrnuje Tab.~\ref{tab:cloud_vs_local}.
+Přestože ukládání souborů přímo na disk uživatele je základem softwaru od samých počátků osobních počítačů, jako vědomou protiváhu vůči čistě cloudovým službám tento přístup v~roce 2019 pojmenovali a~systematicky popsali výzkumníci laboratoře Ink \& Switch pod označením \textit{Local-First software}~\citep{kleppmann2019localfirst}. Základní myšlenkou je, že primárním a~plnohodnotným zdrojem pravdy zůstávají data uložená přímo v~zařízení uživatele, zatímco síť a~cloud plní pouze podpůrnou roli volitelné zálohy či synchronizace mezi zařízeními. Autoři shrnují sedm hlavních principů tohoto přístupu, z~nichž pro studijní aplikaci jsou stěžejní zejména nulové zpoždění při práci s~lokálními daty, plná funkčnost bez internetu, přímé vlastnictví a~kontrola nad vlastními soubory a~dlouhodobá čitelnost dokumentů nezávisle na existenci původního serveru~\citep{kleppmann2019localfirst}. Zásadní rozdíly obou paradigmat shrnuje Tab.~\ref{tab:cloud_vs_local}.
 
 \begin{table}[htbp]
     \centering
