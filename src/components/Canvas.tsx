@@ -453,6 +453,8 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
     // Dynamic brush-size dot/ring cursor overlay
     const cursorDotRef = useRef<HTMLDivElement>(null);
     const cursorInnerDotRef = useRef<HTMLDivElement>(null);
+    const lastTouchTimeRef = useRef<number>(0);
+    const lastMousePosRef = useRef<{ x: number; y: number } | null>(null);
     const cursorStateRef = useRef<{
       x: number;
       y: number;
@@ -2473,6 +2475,7 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       if (
         !st.visible ||
         st.pointerType === "touch" ||
+        activeTouchPointersRef.current.size > 0 ||
         isPanning.current ||
         spaceDown.current ||
         effectiveAction === "pan" ||
@@ -2645,6 +2648,23 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       }
     }
 
+    function isSyntheticMouseAfterTouch(e: React.PointerEvent): boolean {
+      if (activeTouchPointersRef.current.size > 0) return true;
+      if (performance.now() - lastTouchTimeRef.current < 700) {
+        if (!lastMousePosRef.current) {
+          // Record the post-touch warped coordinate silently without flashing the cursor
+          lastMousePosRef.current = { x: e.clientX, y: e.clientY };
+          return true;
+        }
+        const moved = Math.hypot(
+          e.clientX - lastMousePosRef.current.x,
+          e.clientY - lastMousePosRef.current.y,
+        );
+        if (moved < 8) return true;
+      }
+      return false;
+    }
+
     function handlePointerEnter(e: React.PointerEvent) {
       if (e.pointerType === "pen") {
         isPenHoveringRef.current = true;
@@ -2655,6 +2675,18 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
         updateBrushCursor(e.clientX, e.clientY, e.pointerType, resolvePenButtonAction(e));
         return;
       }
+      if (e.pointerType === "touch") {
+        lastTouchTimeRef.current = performance.now();
+        lastMousePosRef.current = null;
+        cursorStateRef.current.visible = false;
+        cursorStateRef.current.pointerType = "touch";
+        updateBrushCursor();
+        return;
+      }
+      if (isSyntheticMouseAfterTouch(e)) {
+        return;
+      }
+      lastMousePosRef.current = { x: e.clientX, y: e.clientY };
       updateBrushCursor(e.clientX, e.clientY, e.pointerType, null);
     }
 
@@ -2733,6 +2765,11 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
         updateBrushCursor(e.clientX, e.clientY, "pen", tempPenActionRef.current);
       } else if (e.pointerType === "touch") {
         // 2. Touch Input: enforce palm rejection + separate touch navigation from drawing
+        lastTouchTimeRef.current = performance.now();
+        lastMousePosRef.current = null;
+        cursorStateRef.current.visible = false;
+        cursorStateRef.current.pointerType = "touch";
+        updateBrushCursor();
         if (isPenProximityLocked() || isPalmContact(e, false)) {
           rejectedTouchIdsRef.current.add(e.pointerId);
           return;
@@ -2763,7 +2800,10 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
           return;
         }
         tempPenActionRef.current = null;
-        updateBrushCursor(e.clientX, e.clientY, e.pointerType, null);
+        if (!isSyntheticMouseAfterTouch(e)) {
+          lastMousePosRef.current = { x: e.clientX, y: e.clientY };
+          updateBrushCursor(e.clientX, e.clientY, e.pointerType, null);
+        }
       }
 
       // Middle click or space+click = Pan
@@ -2892,6 +2932,11 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
           return;
         }
       } else if (e.pointerType === "touch") {
+        lastTouchTimeRef.current = performance.now();
+        lastMousePosRef.current = null;
+        cursorStateRef.current.visible = false;
+        cursorStateRef.current.pointerType = "touch";
+        updateBrushCursor();
         if (rejectedTouchIdsRef.current.has(e.pointerId)) {
           return;
         }
@@ -2920,7 +2965,10 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
           return;
         }
       } else {
-        updateBrushCursor(e.clientX, e.clientY, e.pointerType, null);
+        if (!isSyntheticMouseAfterTouch(e)) {
+          lastMousePosRef.current = { x: e.clientX, y: e.clientY };
+          updateBrushCursor(e.clientX, e.clientY, e.pointerType, null);
+        }
         if (activePointerIdRef.current !== e.pointerId) {
           return;
         }
@@ -3080,14 +3128,22 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       if (e.pointerType === "pen") {
         lastPenTimeRef.current = performance.now();
         isPenDownRef.current = false;
-      } else if (e.pointerType === "touch" && activeTouchPointersRef.current.has(e.pointerId)) {
-        activeTouchPointersRef.current.delete(e.pointerId);
-        if (touchGestureRef.current) {
-          syncTouchGestureFromPointers();
-          if (activePointerIdRef.current !== e.pointerId) {
-            return;
+      } else if (e.pointerType === "touch") {
+        lastTouchTimeRef.current = performance.now();
+        lastMousePosRef.current = null;
+        cursorStateRef.current.visible = false;
+        cursorStateRef.current.pointerType = "touch";
+        if (activeTouchPointersRef.current.has(e.pointerId)) {
+          activeTouchPointersRef.current.delete(e.pointerId);
+          if (touchGestureRef.current) {
+            syncTouchGestureFromPointers();
+            updateBrushCursor();
+            if (activePointerIdRef.current !== e.pointerId) {
+              return;
+            }
           }
         }
+        updateBrushCursor();
       }
 
       if (activePointerIdRef.current !== null && activePointerIdRef.current !== e.pointerId) {
@@ -3243,13 +3299,19 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
         isPenHoveringRef.current = false;
         lastPenTimeRef.current = performance.now();
       } else if (e.pointerType === "touch") {
+        lastTouchTimeRef.current = performance.now();
+        lastMousePosRef.current = null;
+        cursorStateRef.current.visible = false;
+        cursorStateRef.current.pointerType = "touch";
         activeTouchPointersRef.current.delete(e.pointerId);
         if (touchGestureRef.current) {
           syncTouchGestureFromPointers();
+          updateBrushCursor();
           if (activePointerIdRef.current !== e.pointerId) {
             return;
           }
         }
+        updateBrushCursor();
       }
 
       if (activePointerIdRef.current !== null && activePointerIdRef.current !== e.pointerId) {
