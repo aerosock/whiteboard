@@ -26,12 +26,15 @@ import {
   StylusButtonAction,
   StylusButtonSignature,
   StylusSlotId,
+  areStylusSignaturesEqual,
+  captureNativeStylusSignature,
   captureStylusSignature,
   cloneDefaultKeybinds,
   formatBindingDisplay,
   formatKeyboardEventToBinding,
   matchesStylusSignature,
 } from "../lib/keybinds";
+import { getNativeStylusState, subscribeNativeStylus } from "../lib/nativeStylus";
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -162,8 +165,9 @@ export default function SettingsModal({
   const [detectingSlot, setDetectingSlot] = useState<StylusSlotId | null>(null);
   const [wizardMessage, setWizardMessage] = useState<string | null>(null);
   const lastHoverNonPrimaryMaskRef = useRef<number>(0);
+  const lastWizardCaptureAtRef = useRef<number>(0);
   const [stylusTestText, setStylusTestText] = useState<string>(
-    "Tap or press barrel buttons here to test hardware signals",
+    "Tap, hover, or press barrel buttons here to test hardware signals",
   );
   const [uiScale, setUiScale] = useState<number>(() => {
     const saved = localStorage.getItem("wb_ui_scale");
@@ -251,10 +255,7 @@ export default function SettingsModal({
 
     for (const other of ["stylusButton1", "stylusButton2", "stylusTailEraser"] as StylusSlotId[]) {
       if (other === slot) continue;
-      const os = nextSigs[other];
-      const sameBtn = sig.button > 0 && os.button === sig.button;
-      const sameMask = sig.buttonsMask > 1 && (os.buttonsMask & sig.buttonsMask) !== 0;
-      if (sameBtn || sameMask) {
+      if (areStylusSignaturesEqual(nextSigs[other], sig)) {
         nextSigs[other] = { button: -1, buttonsMask: 0, hwLabel: "Unassigned" };
       }
     }
@@ -267,18 +268,83 @@ export default function SettingsModal({
     });
   }
 
+  function handleCapturedStylusSignature(sig: StylusButtonSignature) {
+    if (detectingSlot) {
+      assignSignatureToSlot(detectingSlot, sig);
+      setWizardMessage(`Bound ${sig.hwLabel} to selected slot.`);
+      setDetectingSlot(null);
+      lastWizardCaptureAtRef.current = performance.now();
+      return;
+    }
+
+    if (wizardStep === 1) {
+      assignSignatureToSlot("stylusButton1", sig, "eraser");
+      setWizardMessage(`Step 1 saved: ${sig.hwLabel} -> Hold Eraser.`);
+      setWizardStep(2);
+      lastWizardCaptureAtRef.current = performance.now();
+      return;
+    }
+
+    if (wizardStep === 2) {
+      if (
+        performance.now() - lastWizardCaptureAtRef.current < 350 &&
+        areStylusSignaturesEqual(sig, keybinds.stylusSignatures.stylusButton1)
+      ) {
+        return;
+      }
+      if (areStylusSignaturesEqual(sig, keybinds.stylusSignatures.stylusButton1)) {
+        setWizardMessage(
+          "Same button pressed as Eraser. Press your other barrel button or click Skip.",
+        );
+        return;
+      }
+      assignSignatureToSlot("stylusButton2", sig, "pan");
+      setWizardMessage(`Setup complete: ${sig.hwLabel} -> Hold Pan / Hand.`);
+      setWizardStep(3);
+    }
+  }
+
+  const nativeStylusCallbackRef = useRef<
+    (next: ReturnType<typeof getNativeStylusState>, prev: ReturnType<typeof getNativeStylusState>) => void
+  >(() => {});
+  nativeStylusCallbackRef.current = (next, prev) => {
+    const transitionedEraser = next.isEraser && !prev.isEraser;
+    const transitionedGtkBtn = next.gtkButton >= 8 && next.gtkButton !== prev.gtkButton;
+    if (!transitionedEraser && !transitionedGtkBtn) {
+      return;
+    }
+    const sig = captureNativeStylusSignature(next);
+    if (!sig) return;
+
+    setStylusTestText(
+      `Detected: ${sig.hwLabel} (source=${next.inputSource}, tool=${next.toolType}, device="${next.deviceName}")`,
+    );
+    if (detectingSlot || wizardStep === 1 || wizardStep === 2) {
+      handleCapturedStylusSignature(sig);
+    }
+  };
+
+  useEffect(() => {
+    if (!isOpen || activeCategory !== "shortcuts") return;
+    return subscribeNativeStylus((next, prev) => {
+      nativeStylusCallbackRef.current(next, prev);
+    });
+  }, [isOpen, activeCategory]);
+
   function formatDetectedSlot(e: React.PointerEvent): string {
     const sigs = keybinds.stylusSignatures;
-    if (matchesStylusSignature(e, sigs.stylusTailEraser)) return "Tail Eraser End";
-    if (matchesStylusSignature(e, sigs.stylusButton1)) return "Stylus Slot 1";
-    if (matchesStylusSignature(e, sigs.stylusButton2)) return "Stylus Slot 2";
-    const captured = captureStylusSignature(e);
+    const native = getNativeStylusState();
+    if (matchesStylusSignature(e, sigs.stylusButton1, native)) return "Stylus Slot 1";
+    if (matchesStylusSignature(e, sigs.stylusButton2, native)) return "Stylus Slot 2";
+    if (matchesStylusSignature(e, sigs.stylusTailEraser, native)) return "Tail Eraser End";
+    const captured = captureStylusSignature(e, native);
     if (captured) return captured.hwLabel;
     return "Primary Tip";
   }
 
   function handleStylusPadPointer(e: React.PointerEvent, isMove: boolean) {
-    const nonPrimaryMask = (e.buttons || 0) & ~1;
+    const native = getNativeStylusState();
+    const nonPrimaryMask = ((e.buttons || 0) & ~1) | (native.isEraser ? 32 : 0);
     if (isMove) {
       const prevMask = lastHoverNonPrimaryMaskRef.current;
       lastHoverNonPrimaryMaskRef.current = nonPrimaryMask;
@@ -292,46 +358,22 @@ export default function SettingsModal({
     e.preventDefault();
     const detectedName = formatDetectedSlot(e);
     setStylusTestText(
-      `Detected: ${detectedName} (type=${e.pointerType}, button=${e.button}, buttons=${e.buttons})`,
+      `Detected: ${detectedName} (type=${e.pointerType}, button=${e.button}, buttons=${e.buttons}, gdkEraser=${native.isEraser})`,
     );
 
     if (!detectingSlot && wizardStep !== 1 && wizardStep !== 2) {
       return;
     }
 
-    const sig = captureStylusSignature(e);
+    const sig = captureStylusSignature(e, native);
     if (!sig) {
       setWizardMessage(
-        "Primary tip / touch ignored. Press or hold a side barrel button while tapping or hovering in the box.",
+        "Primary tip / touch ignored. Press or hold a side barrel button while hovering or tapping in the box.",
       );
       return;
     }
 
-    if (detectingSlot) {
-      assignSignatureToSlot(detectingSlot, sig);
-      setWizardMessage(`Bound ${sig.hwLabel} to selected slot.`);
-      setDetectingSlot(null);
-      return;
-    }
-
-    if (wizardStep === 1) {
-      assignSignatureToSlot("stylusButton1", sig, "eraser");
-      setWizardMessage(`Step 1 saved: ${sig.hwLabel} -> Hold Eraser.`);
-      setWizardStep(2);
-      return;
-    }
-
-    if (wizardStep === 2) {
-      if (matchesStylusSignature(e, keybinds.stylusSignatures.stylusButton1)) {
-        setWizardMessage(
-          "Same button pressed as Eraser. Press your other barrel button or click Skip.",
-        );
-        return;
-      }
-      assignSignatureToSlot("stylusButton2", sig, "pan");
-      setWizardMessage(`Setup complete: ${sig.hwLabel} -> Hold Pan / Hand.`);
-      setWizardStep(3);
-    }
+    handleCapturedStylusSignature(sig);
   }
 
   const filteredCategories = useMemo(() => {
@@ -1066,7 +1108,7 @@ export default function SettingsModal({
                       {wizardStep === 1 && (
                         <div className="flex items-center justify-between gap-2">
                           <div className="text-xs font-semibold">
-                            Step 1 / 2: Press your Eraser barrel button in the box below
+                            Step 1 / 2: Press or hold your Eraser barrel button (hovering or tapping in the box below)
                           </div>
                           <button
                             type="button"

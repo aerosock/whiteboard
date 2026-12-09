@@ -15,6 +15,7 @@ import {
   matchesKeybind,
   matchesStylusSignature,
 } from "../lib/keybinds";
+import { getNativeStylusState, subscribeNativeStylus } from "../lib/nativeStylus";
 
 function getDpr(): number {
   return Math.min(Math.max(window.devicePixelRatio || 1, 1), 2);
@@ -2564,27 +2565,30 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       }
     }
 
-    function resolvePenButtonAction(e: React.PointerEvent): StylusButtonAction | null {
+    function resolvePenButtonAction(e: React.PointerEvent | null): StylusButtonAction | null {
       const kb = keybindsRef.current;
       const sigs = kb.stylusSignatures;
+      const native = getNativeStylusState();
+      const ev = e ?? { button: 0, buttons: 0 };
+
       if (sigs) {
-        if (matchesStylusSignature(e, sigs.stylusTailEraser)) {
-          return kb.stylusTailEraser;
-        }
-        if (matchesStylusSignature(e, sigs.stylusButton1)) {
+        if (matchesStylusSignature(ev, sigs.stylusButton1, native)) {
           return kb.stylusButton1;
         }
-        if (matchesStylusSignature(e, sigs.stylusButton2)) {
+        if (matchesStylusSignature(ev, sigs.stylusButton2, native)) {
           return kb.stylusButton2;
         }
+        if (matchesStylusSignature(ev, sigs.stylusTailEraser, native)) {
+          return kb.stylusTailEraser;
+        }
       }
-      if (e.button === 5 || (e.buttons & 32) !== 0) {
+      if (native.isEraser || ev.button === 5 || (ev.buttons & 32) !== 0) {
         return kb.stylusTailEraser;
       }
-      if (e.button === 2 || (e.buttons & 2) !== 0) {
+      if (ev.button === 2 || (ev.buttons & 2) !== 0) {
         return kb.stylusButton1;
       }
-      if (e.button === 1 || (e.buttons & 4) !== 0) {
+      if (ev.button === 1 || (ev.buttons & 4) !== 0) {
         return kb.stylusButton2;
       }
       return null;
@@ -3668,6 +3672,19 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
           if (mq) mq.removeEventListener("change", resize);
         } catch (e) {}
       };
+    }, []);
+
+    // Sync hover brush dot / ring immediately when native GTK3 eraser state changes
+    useEffect(() => {
+      return subscribeNativeStylus((next, prev) => {
+        if (next.isEraser === prev.isEraser && next.gtkButton === prev.gtkButton) {
+          return;
+        }
+        const st = cursorStateRef.current;
+        if (st.visible && st.pointerType !== "touch" && tempPenActionRef.current === null) {
+          updateBrushCursor(undefined, undefined, undefined, resolvePenButtonAction(null));
+        }
+      });
     }, []);
 
     // -------------------------

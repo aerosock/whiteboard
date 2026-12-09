@@ -28,4 +28,6 @@ base64 = "0.22"
 webkit2gtk = "2.0"
 glib = "0.18"
 gobject-sys = "0.18"
+gtk = "0.18"
+gdk = "0.18"
 

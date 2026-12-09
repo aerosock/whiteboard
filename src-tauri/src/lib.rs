@@ -1,5 +1,130 @@
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use base64::prelude::*;
+use serde::Serialize;
+
+#[cfg(target_os = "linux")]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NativeStylusState {
+    is_eraser: bool,
+    tool_type: String,
+    input_source: String,
+    gtk_button: u32,
+    device_name: String,
+}
+
+#[cfg(target_os = "linux")]
+fn map_tool_type(t: gdk::DeviceToolType) -> &'static str {
+    match t {
+        gdk::DeviceToolType::Eraser => "eraser",
+        gdk::DeviceToolType::Pen => "pen",
+        gdk::DeviceToolType::Brush => "brush",
+        gdk::DeviceToolType::Pencil => "pencil",
+        gdk::DeviceToolType::Airbrush => "airbrush",
+        gdk::DeviceToolType::Mouse => "mouse",
+        gdk::DeviceToolType::Lens => "lens",
+        _ => "unknown",
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn map_input_source(s: gdk::InputSource) -> &'static str {
+    match s {
+        gdk::InputSource::Eraser => "eraser",
+        gdk::InputSource::Pen => "pen",
+        gdk::InputSource::Mouse => "mouse",
+        gdk::InputSource::Touchpad => "touchpad",
+        gdk::InputSource::Cursor => "cursor",
+        gdk::InputSource::Trackpoint => "trackpoint",
+        gdk::InputSource::Touchscreen => "touchscreen",
+        _ => "unknown",
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn classify_gdk_event(ev: &gdk::Event) -> Option<(bool, &'static str, &'static str, String)> {
+    use gdk::prelude::DeviceExt;
+
+    let dev = ev.source_device().or_else(|| ev.device());
+    let tool = ev.device_tool();
+    let source = dev.as_ref().map(|d| d.source());
+    let tool_type = tool.as_ref().map(|t| t.tool_type());
+
+    // Ignore touchscreen/palm events unless explicitly reported as an eraser tool,
+    // so palm/finger touches never clobber an active stylus eraser state.
+    if source == Some(gdk::InputSource::Touchscreen)
+        && tool_type != Some(gdk::DeviceToolType::Eraser)
+    {
+        return None;
+    }
+
+    let dev_name = dev
+        .as_ref()
+        .and_then(|d| d.name())
+        .map(|s| s.to_string())
+        .unwrap_or_default();
+
+    let is_eraser = tool_type == Some(gdk::DeviceToolType::Eraser)
+        || source == Some(gdk::InputSource::Eraser)
+        || dev_name.to_ascii_lowercase().contains("eraser");
+
+    let tool_str = tool_type.map(map_tool_type).unwrap_or("unknown");
+    let source_str = source.map(map_input_source).unwrap_or("unknown");
+
+    Some((is_eraser, tool_str, source_str, dev_name))
+}
+
+#[cfg(target_os = "linux")]
+fn modifier_to_gtk_button(state: gdk::ModifierType) -> u32 {
+    if state.contains(gdk::ModifierType::BUTTON2_MASK) {
+        2
+    } else if state.contains(gdk::ModifierType::BUTTON3_MASK) {
+        3
+    } else if state.contains(gdk::ModifierType::BUTTON4_MASK) {
+        4
+    } else if state.contains(gdk::ModifierType::BUTTON5_MASK) {
+        5
+    } else {
+        0
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn handle_gdk_stylus_event(
+    ev: &gdk::Event,
+    gtk_button: u32,
+    win: &tauri::WebviewWindow,
+    last_state: &std::cell::RefCell<Option<NativeStylusState>>,
+) {
+    if let Some((is_eraser, tool_type, input_source, device_name)) = classify_gdk_event(ev) {
+        emit_stylus_state_if_changed(
+            win,
+            last_state,
+            NativeStylusState {
+                is_eraser,
+                tool_type: tool_type.to_string(),
+                input_source: input_source.to_string(),
+                gtk_button,
+                device_name,
+            },
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn emit_stylus_state_if_changed(
+    win: &tauri::WebviewWindow,
+    last_state: &std::cell::RefCell<Option<NativeStylusState>>,
+    next: NativeStylusState,
+) {
+    let mut prev = last_state.borrow_mut();
+    if prev.as_ref() == Some(&next) {
+        return;
+    }
+    *prev = Some(next.clone());
+    drop(prev);
+    let _ = win.emit("native-stylus-state", &next);
+}
 
 #[tauri::command]
 fn is_tiling_wm() -> bool {
@@ -80,12 +205,16 @@ pub fn run() {
 
                 #[cfg(target_os = "linux")]
                 {
-                    let _ = window.with_webview(|webview| {
+                    let win_for_stylus = window.clone();
+                    let _ = window.with_webview(move |webview| {
+                        use gtk::prelude::{WidgetExt, WidgetExtManual};
+                        use std::cell::RefCell;
+                        use std::rc::Rc;
                         use webkit2gtk::glib::object::ObjectExt;
                         use webkit2gtk::{SettingsExt, WebViewExt};
 
                         let wv = webview.inner();
-                        if let Some(settings) = wv.settings() {
+                        if let Some(settings) = WebViewExt::settings(&wv) {
                             settings.set_enable_back_forward_navigation_gestures(false);
                         }
                         wv.set_zoom_level(1.0);
@@ -104,6 +233,88 @@ pub fn run() {
                                     gobject_sys::g_signal_handlers_destroy(gesture_ptr.as_ptr());
                                 }
                             }
+                        }
+
+                        // Bridge GTK3 tablet/eraser tool state to the frontend because WebKitGTK
+                        // drops GDK_SOURCE_ERASER / GDK_DEVICE_TOOL_TYPE_ERASER metadata down to
+                        // plain primary PointerEvents.
+                        wv.add_events(
+                            gdk::EventMask::PROXIMITY_IN_MASK | gdk::EventMask::PROXIMITY_OUT_MASK,
+                        );
+                        let last_state: Rc<RefCell<Option<NativeStylusState>>> =
+                            Rc::new(RefCell::new(None));
+
+                        {
+                            let win = win_for_stylus.clone();
+                            let last = Rc::clone(&last_state);
+                            wv.connect_proximity_in_event(move |_, ev| {
+                                handle_gdk_stylus_event(ev, 0, &win, &last);
+                                webkit2gtk::glib::Propagation::Proceed
+                            });
+                        }
+
+                        {
+                            let win = win_for_stylus.clone();
+                            let last = Rc::clone(&last_state);
+                            wv.connect_proximity_out_event(move |_, _ev| {
+                                let should_reset = last
+                                    .borrow()
+                                    .as_ref()
+                                    .map(|s| s.is_eraser || s.gtk_button != 0)
+                                    .unwrap_or(false);
+                                if should_reset {
+                                    emit_stylus_state_if_changed(
+                                        &win,
+                                        &last,
+                                        NativeStylusState {
+                                            is_eraser: false,
+                                            tool_type: "unknown".to_string(),
+                                            input_source: "unknown".to_string(),
+                                            gtk_button: 0,
+                                            device_name: String::new(),
+                                        },
+                                    );
+                                }
+                                webkit2gtk::glib::Propagation::Proceed
+                            });
+                        }
+
+                        {
+                            let win = win_for_stylus.clone();
+                            let last = Rc::clone(&last_state);
+                            wv.connect_motion_notify_event(move |_, ev| {
+                                handle_gdk_stylus_event(
+                                    ev,
+                                    modifier_to_gtk_button(ev.state()),
+                                    &win,
+                                    &last,
+                                );
+                                webkit2gtk::glib::Propagation::Proceed
+                            });
+                        }
+
+                        {
+                            let win = win_for_stylus.clone();
+                            let last = Rc::clone(&last_state);
+                            wv.connect_button_press_event(move |_, ev| {
+                                let btn = ev.button();
+                                handle_gdk_stylus_event(
+                                    ev,
+                                    if btn > 1 { btn } else { 0 },
+                                    &win,
+                                    &last,
+                                );
+                                webkit2gtk::glib::Propagation::Proceed
+                            });
+                        }
+
+                        {
+                            let win = win_for_stylus.clone();
+                            let last = Rc::clone(&last_state);
+                            wv.connect_button_release_event(move |_, ev| {
+                                handle_gdk_stylus_event(ev, 0, &win, &last);
+                                webkit2gtk::glib::Propagation::Proceed
+                            });
                         }
                     });
                 }

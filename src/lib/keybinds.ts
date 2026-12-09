@@ -9,9 +9,11 @@ export type StylusButtonAction =
 export type StylusSlotId = "stylusButton1" | "stylusButton2" | "stylusTailEraser";
 
 export interface StylusButtonSignature {
-  button: number; // PointerEvent.button (2=right/secondary, 1=middle, 5=eraser, -1 if mask-only)
-  buttonsMask: number; // Non-primary PointerEvent.buttons bit (2, 4, 8, 16, 32)
+  button: number; // PointerEvent.button (2=right/secondary, 1=middle, 5=eraser, -1 if native-only)
+  buttonsMask: number; // Non-primary PointerEvent.buttons bit (2, 4, 8, 16, 32, or 0)
   hwLabel: string; // Human-readable label shown in Settings
+  nativeEraser?: boolean; // Matches GTK GDK_SOURCE_ERASER / GDK_DEVICE_TOOL_TYPE_ERASER
+  nativeGtkButton?: number; // Matches extra GTK button >= 8 dropped by WebKitGTK
 }
 
 export type KeyboardActionId =
@@ -49,7 +51,8 @@ export const DEFAULT_STYLUS_SIGNATURES: Record<StylusSlotId, StylusButtonSignatu
   stylusTailEraser: {
     button: 5,
     buttonsMask: 32,
-    hwLabel: "Button 5 (Tail Eraser)",
+    nativeEraser: true,
+    hwLabel: "Button 5 / Native Eraser Tool",
   },
 };
 
@@ -148,13 +151,50 @@ function describeSignature(button: number, buttonsMask: number): string {
   return `Mask ${buttonsMask}`;
 }
 
-export function captureStylusSignature(e: {
-  button: number;
-  buttons: number;
-  pointerType?: string;
-}): StylusButtonSignature | null {
+export interface NativeStylusHint {
+  isEraser: boolean;
+  gtkButton: number;
+}
+
+export function captureNativeStylusSignature(
+  native: NativeStylusHint,
+): StylusButtonSignature | null {
+  if (native.isEraser) {
+    return {
+      button: 5,
+      buttonsMask: 32,
+      nativeEraser: true,
+      hwLabel: "Native Eraser Button (GDK Eraser)",
+    };
+  }
+  if (native.gtkButton >= 8) {
+    return {
+      button: -1,
+      buttonsMask: 0,
+      nativeGtkButton: native.gtkButton,
+      hwLabel: `Native GTK Button ${native.gtkButton}`,
+    };
+  }
+  return null;
+}
+
+export function captureStylusSignature(
+  e: {
+    button: number;
+    buttons: number;
+    pointerType?: string;
+  },
+  native?: NativeStylusHint,
+): StylusButtonSignature | null {
   let btn = e.button > 0 ? e.button : -1;
   let mask = firstNonPrimaryMask(e.buttons || 0);
+
+  if (native) {
+    const nativeSig = captureNativeStylusSignature(native);
+    if (nativeSig && (native.isEraser || (btn <= 0 && mask === 0))) {
+      return nativeSig;
+    }
+  }
 
   if (btn <= 0 && mask === 0) {
     return null;
@@ -176,10 +216,33 @@ export function captureStylusSignature(e: {
 export function matchesStylusSignature(
   e: { button: number; buttons: number },
   sig: StylusButtonSignature | undefined,
+  native?: NativeStylusHint,
 ): boolean {
   if (!sig) return false;
+  if (sig.nativeEraser && native?.isEraser) return true;
+  if (sig.nativeGtkButton && sig.nativeGtkButton >= 8 && native?.gtkButton === sig.nativeGtkButton) {
+    return true;
+  }
   if (sig.button > 0 && e.button === sig.button) return true;
   if (sig.buttonsMask > 1 && ((e.buttons || 0) & sig.buttonsMask) !== 0) return true;
+  return false;
+}
+
+export function areStylusSignaturesEqual(
+  a?: StylusButtonSignature,
+  b?: StylusButtonSignature,
+): boolean {
+  if (!a || !b) return false;
+  if (a.nativeEraser && b.nativeEraser) return true;
+  if (
+    a.nativeGtkButton &&
+    a.nativeGtkButton >= 8 &&
+    b.nativeGtkButton === a.nativeGtkButton
+  ) {
+    return true;
+  }
+  if (a.button > 0 && b.button === a.button) return true;
+  if (a.buttonsMask > 1 && (b.buttonsMask & a.buttonsMask) !== 0) return true;
   return false;
 }
 
@@ -233,6 +296,10 @@ export function loadKeybinds(): KeybindConfig {
           mergedSigs[slot] = {
             button: s.button,
             buttonsMask: s.buttonsMask,
+            ...(typeof s.nativeEraser === "boolean" ? { nativeEraser: s.nativeEraser } : {}),
+            ...(typeof s.nativeGtkButton === "number"
+              ? { nativeGtkButton: s.nativeGtkButton }
+              : {}),
             hwLabel:
               typeof s.hwLabel === "string" && s.hwLabel.trim()
                 ? s.hwLabel
@@ -240,6 +307,20 @@ export function loadKeybinds(): KeybindConfig {
           };
         }
       }
+    }
+
+    // Backward-compatible upgrade for existing configs saved before nativeEraser existed
+    const anyNativeEraser = (["stylusButton1", "stylusButton2", "stylusTailEraser"] as StylusSlotId[]).some(
+      (slot) => Boolean(mergedSigs[slot].nativeEraser),
+    );
+    if (
+      !anyNativeEraser &&
+      mergedSigs.stylusTailEraser.button === 5 &&
+      mergedSigs.stylusTailEraser.buttonsMask === 32 &&
+      parsed.stylusSignatures?.stylusTailEraser?.nativeEraser === undefined
+    ) {
+      mergedSigs.stylusTailEraser.nativeEraser = true;
+      mergedSigs.stylusTailEraser.hwLabel = DEFAULT_STYLUS_SIGNATURES.stylusTailEraser.hwLabel;
     }
 
     return {
