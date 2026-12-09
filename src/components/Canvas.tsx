@@ -13,10 +13,11 @@ import {
   KeybindConfig,
   StylusButtonAction,
   matchesKeybind,
+  matchesStylusSignature,
 } from "../lib/keybinds";
 
 function getDpr(): number {
-  return Math.max(window.devicePixelRatio || 1, 2);
+  return Math.min(Math.max(window.devicePixelRatio || 1, 1), 2);
 }
 
 function oneEuroAlpha(dt: number, cutoffHz: number): number {
@@ -453,6 +454,8 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
     // Dynamic brush-size dot/ring cursor overlay
     const cursorDotRef = useRef<HTMLDivElement>(null);
     const cursorInnerDotRef = useRef<HTMLDivElement>(null);
+    const cursorRafRef = useRef<number | null>(null);
+    const lastCursorVisualKeyRef = useRef<string>("");
     const lastTouchTimeRef = useRef<number>(0);
     const lastMousePosRef = useRef<{ x: number; y: number } | null>(null);
     const cursorStateRef = useRef<{
@@ -2441,26 +2444,8 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       drawRef.current.style.cursor = "none";
     }
 
-    function updateBrushCursor(
-      clientX?: number,
-      clientY?: number,
-      pointerType?: string,
-      hoverAction?: StylusButtonAction | null,
-    ) {
+    function flushBrushCursor() {
       const st = cursorStateRef.current;
-      if (clientX !== undefined && clientY !== undefined) {
-        const rect = getRect();
-        st.x = clientX - rect.left;
-        st.y = clientY - rect.top;
-        st.visible = true;
-      }
-      if (pointerType !== undefined) {
-        st.pointerType = pointerType;
-      }
-      if (hoverAction !== undefined) {
-        st.hoverAction = hoverAction;
-      }
-
       const effectiveAction = tempPenActionRef.current ?? st.hoverAction;
       syncNativeCursor(effectiveAction);
 
@@ -2481,69 +2466,180 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
         effectiveAction === "pan" ||
         isSelectOnly
       ) {
-        dotEl.style.opacity = "0";
+        if (dotEl.style.opacity !== "0") {
+          dotEl.style.opacity = "0";
+        }
         return;
       }
 
       let diameter = 24;
+      let visualKey = "";
       if (isEraserMode) {
         diameter = 24;
-        dotEl.style.border = "1.5px solid rgba(24, 24, 27, 0.85)";
-        dotEl.style.backgroundColor = "rgba(255, 255, 255, 0.14)";
-        dotEl.style.boxShadow = "0 0 0 1px rgba(255, 255, 255, 0.82)";
-        if (innerEl) {
-          innerEl.style.width = "2.5px";
-          innerEl.style.height = "2.5px";
-          innerEl.style.backgroundColor = "rgba(24, 24, 27, 0.9)";
-          innerEl.style.opacity = "1";
+        visualKey = "eraser";
+        if (lastCursorVisualKeyRef.current !== visualKey) {
+          lastCursorVisualKeyRef.current = visualKey;
+          dotEl.style.width = `${diameter}px`;
+          dotEl.style.height = `${diameter}px`;
+          dotEl.style.border = "1.5px solid rgba(24, 24, 27, 0.85)";
+          dotEl.style.backgroundColor = "rgba(255, 255, 255, 0.14)";
+          dotEl.style.boxShadow = "0 0 0 1px rgba(255, 255, 255, 0.82)";
+          if (innerEl) {
+            innerEl.style.width = "2.5px";
+            innerEl.style.height = "2.5px";
+            innerEl.style.backgroundColor = "rgba(24, 24, 27, 0.9)";
+            innerEl.style.opacity = "1";
+          }
         }
       } else {
-        diameter = Math.max(4, Math.min(180, sizeRef.current * cam.current.zoom));
+        diameter = Math.round(Math.max(4, Math.min(180, sizeRef.current * cam.current.zoom)));
         let pageNum: number | undefined;
         if (modeRef.current === "notebook") {
           const world = screenToWorld(st.x, st.y);
           pageNum = getPageForWorldPoint(world.x, world.y) ?? undefined;
         }
         const inkColor = resolveStrokeColor(colorRef.current, pageNum);
+        const solid = diameter <= 11;
+        visualKey = `pen|${diameter}|${inkColor}|${solid ? 1 : 0}`;
 
-        if (diameter <= 11) {
-          dotEl.style.border = "none";
-          dotEl.style.backgroundColor = inkColor;
-          dotEl.style.boxShadow =
-            "0 0 0 1px rgba(255, 255, 255, 0.85), 0 0 0 2px rgba(0, 0, 0, 0.32)";
-          if (innerEl) {
-            innerEl.style.opacity = "0";
-          }
-        } else {
-          dotEl.style.border = `1.5px solid ${inkColor}`;
-          dotEl.style.backgroundColor = "transparent";
-          dotEl.style.boxShadow = "0 0 0 1px rgba(255, 255, 255, 0.78)";
-          if (innerEl) {
-            innerEl.style.width = "3px";
-            innerEl.style.height = "3px";
-            innerEl.style.backgroundColor = inkColor;
-            innerEl.style.opacity = "1";
+        if (lastCursorVisualKeyRef.current !== visualKey) {
+          lastCursorVisualKeyRef.current = visualKey;
+          dotEl.style.width = `${diameter}px`;
+          dotEl.style.height = `${diameter}px`;
+          if (solid) {
+            dotEl.style.border = "none";
+            dotEl.style.backgroundColor = inkColor;
+            dotEl.style.boxShadow =
+              "0 0 0 1px rgba(255, 255, 255, 0.85), 0 0 0 2px rgba(0, 0, 0, 0.32)";
+            if (innerEl) {
+              innerEl.style.opacity = "0";
+            }
+          } else {
+            dotEl.style.border = `1.5px solid ${inkColor}`;
+            dotEl.style.backgroundColor = "transparent";
+            dotEl.style.boxShadow = "0 0 0 1px rgba(255, 255, 255, 0.78)";
+            if (innerEl) {
+              innerEl.style.width = "3px";
+              innerEl.style.height = "3px";
+              innerEl.style.backgroundColor = inkColor;
+              innerEl.style.opacity = "1";
+            }
           }
         }
       }
 
-      dotEl.style.width = `${diameter}px`;
-      dotEl.style.height = `${diameter}px`;
       dotEl.style.transform = `translate3d(${st.x - diameter / 2}px, ${st.y - diameter / 2}px, 0)`;
-      dotEl.style.opacity = "1";
+      if (dotEl.style.opacity !== "1") {
+        dotEl.style.opacity = "1";
+      }
+    }
+
+    function updateBrushCursor(
+      clientX?: number,
+      clientY?: number,
+      pointerType?: string,
+      hoverAction?: StylusButtonAction | null,
+    ) {
+      const st = cursorStateRef.current;
+      if (clientX !== undefined && clientY !== undefined) {
+        const rect = getRect();
+        st.x = clientX - rect.left;
+        st.y = clientY - rect.top;
+        st.visible = true;
+      }
+      if (pointerType !== undefined) {
+        st.pointerType = pointerType;
+      }
+      if (hoverAction !== undefined) {
+        st.hoverAction = hoverAction;
+      }
+
+      syncNativeCursor(tempPenActionRef.current ?? st.hoverAction);
+
+      if (cursorRafRef.current === null) {
+        cursorRafRef.current = requestAnimationFrame(() => {
+          cursorRafRef.current = null;
+          flushBrushCursor();
+        });
+      }
     }
 
     function resolvePenButtonAction(e: React.PointerEvent): StylusButtonAction | null {
+      const kb = keybindsRef.current;
+      const sigs = kb.stylusSignatures;
+      if (sigs) {
+        if (matchesStylusSignature(e, sigs.stylusTailEraser)) {
+          return kb.stylusTailEraser;
+        }
+        if (matchesStylusSignature(e, sigs.stylusButton1)) {
+          return kb.stylusButton1;
+        }
+        if (matchesStylusSignature(e, sigs.stylusButton2)) {
+          return kb.stylusButton2;
+        }
+      }
       if (e.button === 5 || (e.buttons & 32) !== 0) {
-        return keybindsRef.current.stylusTailEraser;
+        return kb.stylusTailEraser;
       }
       if (e.button === 2 || (e.buttons & 2) !== 0) {
-        return keybindsRef.current.stylusButton1;
+        return kb.stylusButton1;
       }
       if (e.button === 1 || (e.buttons & 4) !== 0) {
-        return keybindsRef.current.stylusButton2;
+        return kb.stylusButton2;
       }
       return null;
+    }
+
+    /**
+     * Dispatch configured stylus/hardware barrel-button action uniformly for both
+     * `pen` and WebKitGTK-emulated `mouse` events. Returns true if pointerdown was consumed.
+     */
+    function tryHandleHardwareButtonDown(e: React.PointerEvent, pType: string): boolean {
+      const btnAction = resolvePenButtonAction(e);
+      if (btnAction === null) {
+        tempPenActionRef.current = null;
+        return false;
+      }
+      if (btnAction === "none") {
+        updateBrushCursor(e.clientX, e.clientY, pType, btnAction);
+        return true;
+      }
+      if (btnAction === "undo") {
+        performUndo();
+        updateBrushCursor(e.clientX, e.clientY, pType, null);
+        return true;
+      }
+      if (btnAction === "toggle_eraser") {
+        onToolChangeRef.current?.(toolRef.current === "eraser" ? "pen" : "eraser");
+        updateBrushCursor(e.clientX, e.clientY, pType, null);
+        return true;
+      }
+      if (btnAction === "eraser") {
+        activePointerIdRef.current = e.pointerId;
+        activePointerTypeRef.current = pType;
+        tempPenActionRef.current = "eraser";
+        isDrawing.current = true;
+        safeSetPointerCapture(e.target, e.pointerId);
+        updateBrushCursor(e.clientX, e.clientY, pType, "eraser");
+        eraseAt(e.clientX, e.clientY);
+        return true;
+      }
+      if (btnAction === "pan") {
+        activePointerIdRef.current = e.pointerId;
+        activePointerTypeRef.current = pType;
+        tempPenActionRef.current = "pan";
+        isPanning.current = true;
+        panStart.current = { x: e.clientX - cam.current.x, y: e.clientY - cam.current.y };
+        safeSetPointerCapture(e.target, e.pointerId);
+        updateBrushCursor(e.clientX, e.clientY, pType, "pan");
+        return true;
+      }
+      if (btnAction === "select") {
+        tempPenActionRef.current = "select";
+        updateBrushCursor(e.clientX, e.clientY, pType, "select");
+        return false; // falls through into Select tool handler
+      }
+      return false;
     }
 
     function resetActiveToolState() {
@@ -2687,7 +2783,7 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
         return;
       }
       lastMousePosRef.current = { x: e.clientX, y: e.clientY };
-      updateBrushCursor(e.clientX, e.clientY, e.pointerType, null);
+      updateBrushCursor(e.clientX, e.clientY, e.pointerType, resolvePenButtonAction(e));
     }
 
     function handlePointerLeave(e: React.PointerEvent) {
@@ -2720,47 +2816,8 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
           abortActiveTouchInteractions(true);
         }
 
-        const btnAction = resolvePenButtonAction(e);
-        if (btnAction !== null) {
-          if (btnAction === "none") {
-            updateBrushCursor(e.clientX, e.clientY, "pen", btnAction);
-            return;
-          }
-          if (btnAction === "undo") {
-            performUndo();
-            updateBrushCursor(e.clientX, e.clientY, "pen", null);
-            return;
-          }
-          if (btnAction === "toggle_eraser") {
-            onToolChangeRef.current?.(toolRef.current === "eraser" ? "pen" : "eraser");
-            updateBrushCursor(e.clientX, e.clientY, "pen", null);
-            return;
-          }
-          if (btnAction === "eraser") {
-            activePointerIdRef.current = e.pointerId;
-            activePointerTypeRef.current = "pen";
-            tempPenActionRef.current = "eraser";
-            isDrawing.current = true;
-            safeSetPointerCapture(e.target, e.pointerId);
-            updateBrushCursor(e.clientX, e.clientY, "pen", "eraser");
-            eraseAt(e.clientX, e.clientY);
-            return;
-          }
-          if (btnAction === "pan") {
-            activePointerIdRef.current = e.pointerId;
-            activePointerTypeRef.current = "pen";
-            tempPenActionRef.current = "pan";
-            isPanning.current = true;
-            panStart.current = { x: e.clientX - cam.current.x, y: e.clientY - cam.current.y };
-            safeSetPointerCapture(e.target, e.pointerId);
-            updateBrushCursor(e.clientX, e.clientY, "pen", "pan");
-            return;
-          }
-          if (btnAction === "select") {
-            tempPenActionRef.current = "select";
-          }
-        } else {
-          tempPenActionRef.current = null;
+        if (tryHandleHardwareButtonDown(e, "pen")) {
+          return;
         }
         updateBrushCursor(e.clientX, e.clientY, "pen", tempPenActionRef.current);
       } else if (e.pointerType === "touch") {
@@ -2795,14 +2852,16 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
           return;
         }
       } else {
-        // 3. Mouse / Trackpad: ignore if another pointer stroke is currently active
+        // 3. Mouse / Trackpad / WebKitGTK-emulated Stylus Buttons:
         if (activePointerIdRef.current !== null && activePointerIdRef.current !== e.pointerId) {
           return;
         }
-        tempPenActionRef.current = null;
+        lastMousePosRef.current = { x: e.clientX, y: e.clientY };
+        if (tryHandleHardwareButtonDown(e, e.pointerType)) {
+          return;
+        }
         if (!isSyntheticMouseAfterTouch(e)) {
-          lastMousePosRef.current = { x: e.clientX, y: e.clientY };
-          updateBrushCursor(e.clientX, e.clientY, e.pointerType, null);
+          updateBrushCursor(e.clientX, e.clientY, e.pointerType, tempPenActionRef.current);
         }
       }
 
@@ -2967,9 +3026,18 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       } else {
         if (!isSyntheticMouseAfterTouch(e)) {
           lastMousePosRef.current = { x: e.clientX, y: e.clientY };
-          updateBrushCursor(e.clientX, e.clientY, e.pointerType, null);
+          updateBrushCursor(
+            e.clientX,
+            e.clientY,
+            e.pointerType,
+            tempPenActionRef.current ?? resolvePenButtonAction(e),
+          );
         }
         if (activePointerIdRef.current !== e.pointerId) {
+          return;
+        }
+        if (tempPenActionRef.current === "eraser" && isDrawing.current) {
+          eraseAt(e.clientX, e.clientY);
           return;
         }
       }
@@ -3164,7 +3232,7 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
           e.clientX,
           e.clientY,
           e.pointerType,
-          e.pointerType === "pen" ? resolvePenButtonAction(e) : null,
+          e.pointerType === "touch" ? null : resolvePenButtonAction(e),
         );
         return;
       }
@@ -3176,7 +3244,7 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
           e.clientX,
           e.clientY,
           e.pointerType,
-          e.pointerType === "pen" ? resolvePenButtonAction(e) : null,
+          e.pointerType === "touch" ? null : resolvePenButtonAction(e),
         );
         return;
       }
@@ -3588,6 +3656,10 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       return () => {
         ro.disconnect();
         cancelHoldTimer();
+        if (cursorRafRef.current !== null) {
+          cancelAnimationFrame(cursorRafRef.current);
+          cursorRafRef.current = null;
+        }
         snappedMatchRef.current = null;
         snapGrabStartRef.current = null;
         holdAnchorScreenRef.current = null;

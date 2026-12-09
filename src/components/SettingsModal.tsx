@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import {
   X,
   Sun,
@@ -19,14 +19,18 @@ import { ThemeMode, useTheme } from "../hooks/useTheme";
 import { PaperStyle, BoardMode, isDesktopApp, getLocalBoards } from "../lib/storage";
 import { applyWindowDecorations, WindowDecorationsMode } from "../lib/window";
 import {
-  DEFAULT_KEYBINDS,
   KEYBOARD_ACTION_META,
   KeyboardActionId,
   KeybindConfig,
   STYLUS_ACTION_OPTIONS,
   StylusButtonAction,
+  StylusButtonSignature,
+  StylusSlotId,
+  captureStylusSignature,
+  cloneDefaultKeybinds,
   formatBindingDisplay,
   formatKeyboardEventToBinding,
+  matchesStylusSignature,
 } from "../lib/keybinds";
 
 interface SettingsModalProps {
@@ -154,8 +158,12 @@ export default function SettingsModal({
   const [activeCategory, setActiveCategory] = useState<CategoryId>("appearance");
   const [searchQuery, setSearchQuery] = useState("");
   const [recordingAction, setRecordingAction] = useState<KeyboardActionId | null>(null);
+  const [wizardStep, setWizardStep] = useState<0 | 1 | 2 | 3>(0);
+  const [detectingSlot, setDetectingSlot] = useState<StylusSlotId | null>(null);
+  const [wizardMessage, setWizardMessage] = useState<string | null>(null);
+  const lastHoverNonPrimaryMaskRef = useRef<number>(0);
   const [stylusTestText, setStylusTestText] = useState<string>(
-    "Tap with stylus buttons here to see which slot fires",
+    "Tap or press barrel buttons here to test hardware signals",
   );
   const [uiScale, setUiScale] = useState<number>(() => {
     const saved = localStorage.getItem("wb_ui_scale");
@@ -189,6 +197,9 @@ export default function SettingsModal({
   useEffect(() => {
     if (!isOpen) {
       setRecordingAction(null);
+      setWizardStep(0);
+      setDetectingSlot(null);
+      setWizardMessage(null);
       return;
     }
     const onKey = (e: KeyboardEvent) => {
@@ -211,11 +222,117 @@ export default function SettingsModal({
         setRecordingAction(null);
         return;
       }
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        if (detectingSlot) {
+          setDetectingSlot(null);
+          return;
+        }
+        if (wizardStep !== 0) {
+          setWizardStep(0);
+          return;
+        }
+        onClose();
+      }
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [isOpen, onClose, recordingAction, keybinds, onKeybindsChange]);
+  }, [isOpen, onClose, recordingAction, detectingSlot, wizardStep, keybinds, onKeybindsChange]);
+
+  function assignSignatureToSlot(
+    slot: StylusSlotId,
+    sig: StylusButtonSignature,
+    overrideAction?: StylusButtonAction,
+  ) {
+    const nextSigs: Record<StylusSlotId, StylusButtonSignature> = {
+      stylusButton1: { ...keybinds.stylusSignatures.stylusButton1 },
+      stylusButton2: { ...keybinds.stylusSignatures.stylusButton2 },
+      stylusTailEraser: { ...keybinds.stylusSignatures.stylusTailEraser },
+    };
+
+    for (const other of ["stylusButton1", "stylusButton2", "stylusTailEraser"] as StylusSlotId[]) {
+      if (other === slot) continue;
+      const os = nextSigs[other];
+      const sameBtn = sig.button > 0 && os.button === sig.button;
+      const sameMask = sig.buttonsMask > 1 && (os.buttonsMask & sig.buttonsMask) !== 0;
+      if (sameBtn || sameMask) {
+        nextSigs[other] = { button: -1, buttonsMask: 0, hwLabel: "Unassigned" };
+      }
+    }
+
+    nextSigs[slot] = sig;
+    onKeybindsChange({
+      ...keybinds,
+      ...(overrideAction ? { [slot]: overrideAction } : {}),
+      stylusSignatures: nextSigs,
+    });
+  }
+
+  function formatDetectedSlot(e: React.PointerEvent): string {
+    const sigs = keybinds.stylusSignatures;
+    if (matchesStylusSignature(e, sigs.stylusTailEraser)) return "Tail Eraser End";
+    if (matchesStylusSignature(e, sigs.stylusButton1)) return "Stylus Slot 1";
+    if (matchesStylusSignature(e, sigs.stylusButton2)) return "Stylus Slot 2";
+    const captured = captureStylusSignature(e);
+    if (captured) return captured.hwLabel;
+    return "Primary Tip";
+  }
+
+  function handleStylusPadPointer(e: React.PointerEvent, isMove: boolean) {
+    const nonPrimaryMask = (e.buttons || 0) & ~1;
+    if (isMove) {
+      const prevMask = lastHoverNonPrimaryMaskRef.current;
+      lastHoverNonPrimaryMaskRef.current = nonPrimaryMask;
+      if (nonPrimaryMask === 0 || prevMask === nonPrimaryMask) {
+        return;
+      }
+    } else {
+      lastHoverNonPrimaryMaskRef.current = nonPrimaryMask;
+    }
+
+    e.preventDefault();
+    const detectedName = formatDetectedSlot(e);
+    setStylusTestText(
+      `Detected: ${detectedName} (type=${e.pointerType}, button=${e.button}, buttons=${e.buttons})`,
+    );
+
+    if (!detectingSlot && wizardStep !== 1 && wizardStep !== 2) {
+      return;
+    }
+
+    const sig = captureStylusSignature(e);
+    if (!sig) {
+      setWizardMessage(
+        "Primary tip / touch ignored. Press or hold a side barrel button while tapping or hovering in the box.",
+      );
+      return;
+    }
+
+    if (detectingSlot) {
+      assignSignatureToSlot(detectingSlot, sig);
+      setWizardMessage(`Bound ${sig.hwLabel} to selected slot.`);
+      setDetectingSlot(null);
+      return;
+    }
+
+    if (wizardStep === 1) {
+      assignSignatureToSlot("stylusButton1", sig, "eraser");
+      setWizardMessage(`Step 1 saved: ${sig.hwLabel} -> Hold Eraser.`);
+      setWizardStep(2);
+      return;
+    }
+
+    if (wizardStep === 2) {
+      if (matchesStylusSignature(e, keybinds.stylusSignatures.stylusButton1)) {
+        setWizardMessage(
+          "Same button pressed as Eraser. Press your other barrel button or click Skip.",
+        );
+        return;
+      }
+      assignSignatureToSlot("stylusButton2", sig, "pan");
+      setWizardMessage(`Setup complete: ${sig.hwLabel} -> Hold Pan / Hand.`);
+      setWizardStep(3);
+    }
+  }
 
   const filteredCategories = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -886,10 +1003,10 @@ export default function SettingsModal({
                     type="button"
                     onClick={() => {
                       setRecordingAction(null);
-                      onKeybindsChange({
-                        ...DEFAULT_KEYBINDS,
-                        keyboard: { ...DEFAULT_KEYBINDS.keyboard },
-                      });
+                      setDetectingSlot(null);
+                      setWizardStep(0);
+                      setWizardMessage(null);
+                      onKeybindsChange(cloneDefaultKeybinds());
                     }}
                     className="px-2.5 h-7 rounded-lg border text-[11px] font-medium flex-shrink-0 transition-colors hover:opacity-80"
                     style={{
@@ -903,8 +1020,136 @@ export default function SettingsModal({
                 </div>
 
                 {/* Stylus Barrel & Tail Button Bindings */}
-                <section className="space-y-2">
-                  <h3 className="text-xs font-semibold">Stylus Buttons</h3>
+                <section className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-semibold">Stylus Buttons</h3>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDetectingSlot(null);
+                        if (wizardStep === 0 || wizardStep === 3) {
+                          setWizardMessage(null);
+                          setWizardStep(1);
+                        } else {
+                          setWizardStep(0);
+                        }
+                      }}
+                      className="px-2.5 h-7 rounded-lg border text-[11px] font-medium transition-colors"
+                      style={{
+                        backgroundColor:
+                          wizardStep === 1 || wizardStep === 2
+                            ? "var(--btn-primary-bg)"
+                            : "var(--bg-app)",
+                        borderColor:
+                          wizardStep === 1 || wizardStep === 2
+                            ? "var(--text-primary)"
+                            : "var(--border-color)",
+                        color:
+                          wizardStep === 1 || wizardStep === 2
+                            ? "var(--btn-primary-text)"
+                            : "var(--text-primary)",
+                      }}
+                    >
+                      {wizardStep === 1 || wizardStep === 2 ? "Cancel Wizard" : "Setup Wizard"}
+                    </button>
+                  </div>
+
+                  {/* Interactive Smart Stylus Wizard / Live Capture Pad */}
+                  {(wizardStep > 0 || detectingSlot || wizardMessage) && (
+                    <div
+                      className="p-3 rounded-lg border space-y-2"
+                      style={{
+                        backgroundColor: "var(--bg-subtle)",
+                        borderColor: "var(--border-color)",
+                      }}
+                    >
+                      {wizardStep === 1 && (
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="text-xs font-semibold">
+                            Step 1 / 2: Press your Eraser barrel button in the box below
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setWizardStep(2)}
+                            className="text-[11px] px-2 py-0.5 rounded border"
+                            style={{
+                              backgroundColor: "var(--bg-panel)",
+                              borderColor: "var(--border-color)",
+                              color: "var(--text-secondary)",
+                            }}
+                          >
+                            Skip
+                          </button>
+                        </div>
+                      )}
+                      {wizardStep === 2 && (
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="text-xs font-semibold">
+                            Step 2 / 2: Press your Pan / Hand barrel button in the box below
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setWizardStep(3)}
+                            className="text-[11px] px-2 py-0.5 rounded border"
+                            style={{
+                              backgroundColor: "var(--bg-panel)",
+                              borderColor: "var(--border-color)",
+                              color: "var(--text-secondary)",
+                            }}
+                          >
+                            Skip
+                          </button>
+                        </div>
+                      )}
+                      {wizardStep === 3 && (
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="text-xs font-semibold">
+                            Stylus button calibration complete
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setWizardStep(0);
+                              setWizardMessage(null);
+                            }}
+                            className="text-[11px] px-2 py-0.5 rounded border"
+                            style={{
+                              backgroundColor: "var(--bg-panel)",
+                              borderColor: "var(--border-color)",
+                              color: "var(--text-secondary)",
+                            }}
+                          >
+                            Done
+                          </button>
+                        </div>
+                      )}
+                      {detectingSlot && (
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="text-xs font-semibold">
+                            Listening: press or tap with your stylus button inside the box below
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setDetectingSlot(null)}
+                            className="text-[11px] px-2 py-0.5 rounded border"
+                            style={{
+                              backgroundColor: "var(--bg-panel)",
+                              borderColor: "var(--border-color)",
+                              color: "var(--text-secondary)",
+                            }}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      )}
+                      {wizardMessage && (
+                        <div className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                          {wizardMessage}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   <div
                     className="rounded-lg border divide-y overflow-hidden"
                     style={{
@@ -916,78 +1161,101 @@ export default function SettingsModal({
                       [
                         {
                           key: "stylusButton1" as const,
-                          label: "Barrel Button 1 (Secondary)",
-                          sub: "Pointer button 2 / right-click barrel switch",
+                          label: "Stylus Barrel Slot 1",
                         },
                         {
                           key: "stylusButton2" as const,
-                          label: "Barrel Button 2 (Middle)",
-                          sub: "Pointer button 1 / middle-click barrel switch",
+                          label: "Stylus Barrel Slot 2",
                         },
                         {
                           key: "stylusTailEraser" as const,
                           label: "Tail Eraser End",
-                          sub: "Inverted pen eraser tip (button 5 / mask 32)",
                         },
                       ] as const
-                    ).map((slot) => (
-                      <div
-                        key={slot.key}
-                        className="flex items-center justify-between gap-3 px-3.5 py-2.5"
-                        style={{ borderColor: "var(--border-subtle)" }}
-                      >
-                        <div className="min-w-0">
-                          <div className="text-xs font-medium">{slot.label}</div>
-                          <div className="text-[10px]" style={{ color: "var(--text-muted)" }}>
-                            {slot.sub}
+                    ).map((slot) => {
+                      const sig = keybinds.stylusSignatures[slot.key];
+                      const isListening = detectingSlot === slot.key;
+                      return (
+                        <div
+                          key={slot.key}
+                          className="flex items-center justify-between gap-2 px-3.5 py-2.5"
+                          style={{ borderColor: "var(--border-subtle)" }}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-medium">{slot.label}</div>
+                            <div className="text-[10px] font-mono" style={{ color: "var(--text-muted)" }}>
+                              {sig?.hwLabel || "Unassigned"}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 flex-shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setWizardStep(0);
+                                setWizardMessage(null);
+                                setDetectingSlot(isListening ? null : slot.key);
+                              }}
+                              className="h-7 px-2 rounded-md border text-[11px] font-medium transition-colors"
+                              style={{
+                                backgroundColor: isListening
+                                  ? "var(--btn-primary-bg)"
+                                  : "var(--bg-panel)",
+                                borderColor: isListening
+                                  ? "var(--text-primary)"
+                                  : "var(--border-color)",
+                                color: isListening
+                                  ? "var(--btn-primary-text)"
+                                  : "var(--text-secondary)",
+                              }}
+                            >
+                              {isListening ? "Press..." : "Detect"}
+                            </button>
+                            <select
+                              value={keybinds[slot.key]}
+                              onChange={(e) =>
+                                onKeybindsChange({
+                                  ...keybinds,
+                                  [slot.key]: e.target.value as StylusButtonAction,
+                                })
+                              }
+                              className="h-7 px-2 rounded-md border text-[11px] outline-none"
+                              style={{
+                                backgroundColor: "var(--bg-panel)",
+                                borderColor: "var(--border-color)",
+                                color: "var(--text-primary)",
+                              }}
+                            >
+                              {STYLUS_ACTION_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
                           </div>
                         </div>
-                        <select
-                          value={keybinds[slot.key]}
-                          onChange={(e) =>
-                            onKeybindsChange({
-                              ...keybinds,
-                              [slot.key]: e.target.value as StylusButtonAction,
-                            })
-                          }
-                          className="h-7 px-2 rounded-md border text-[11px] outline-none flex-shrink-0"
-                          style={{
-                            backgroundColor: "var(--bg-panel)",
-                            borderColor: "var(--border-color)",
-                            color: "var(--text-primary)",
-                          }}
-                        >
-                          {STYLUS_ACTION_OPTIONS.map((opt) => (
-                            <option key={opt.value} value={opt.value}>
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
 
-                  {/* Interactive Stylus Diagnostic Pad */}
+                  {/* Interactive Stylus Capture & Diagnostic Pad */}
                   <div
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      const slot =
-                        e.button === 5 || (e.buttons & 32) !== 0
-                          ? "Tail Eraser End"
-                          : e.button === 2 || (e.buttons & 2) !== 0
-                            ? "Barrel Button 1 (Secondary)"
-                            : e.button === 1 || (e.buttons & 4) !== 0
-                              ? "Barrel Button 2 (Middle)"
-                              : "Primary Tip";
-                      setStylusTestText(
-                        `Detected: ${slot} (type=${e.pointerType}, button=${e.button}, buttons=${e.buttons})`,
-                      );
+                    onPointerDown={(e) => handleStylusPadPointer(e, false)}
+                    onPointerMove={(e) => handleStylusPadPointer(e, true)}
+                    onPointerLeave={() => {
+                      lastHoverNonPrimaryMaskRef.current = 0;
                     }}
+                    onMouseDown={(e) => e.preventDefault()}
                     onContextMenu={(e) => e.preventDefault()}
-                    className="px-3.5 py-2.5 rounded-lg border border-dashed text-[11px] font-mono text-center select-none"
+                    className="px-3.5 py-3 rounded-lg border border-dashed text-[11px] font-mono text-center select-none"
                     style={{
-                      backgroundColor: "var(--bg-panel)",
-                      borderColor: "var(--border-color)",
+                      backgroundColor:
+                        detectingSlot || wizardStep === 1 || wizardStep === 2
+                          ? "var(--bg-subtle)"
+                          : "var(--bg-panel)",
+                      borderColor:
+                        detectingSlot || wizardStep === 1 || wizardStep === 2
+                          ? "var(--text-primary)"
+                          : "var(--border-color)",
                       color: "var(--text-secondary)",
                     }}
                   >

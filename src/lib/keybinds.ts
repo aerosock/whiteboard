@@ -6,6 +6,14 @@ export type StylusButtonAction =
   | "toggle_eraser"
   | "none";
 
+export type StylusSlotId = "stylusButton1" | "stylusButton2" | "stylusTailEraser";
+
+export interface StylusButtonSignature {
+  button: number; // PointerEvent.button (2=right/secondary, 1=middle, 5=eraser, -1 if mask-only)
+  buttonsMask: number; // Non-primary PointerEvent.buttons bit (2, 4, 8, 16, 32)
+  hwLabel: string; // Human-readable label shown in Settings
+}
+
 export type KeyboardActionId =
   | "penTool"
   | "selectTool"
@@ -19,12 +27,31 @@ export type KeyboardActionId =
 
 export interface KeybindConfig {
   keyboard: Record<KeyboardActionId, string>;
-  stylusButton1: StylusButtonAction; // Secondary / Right barrel button (button=2, buttons&2)
-  stylusButton2: StylusButtonAction; // Middle barrel button (button=1, buttons&4)
-  stylusTailEraser: StylusButtonAction; // Tail eraser end (button=5, buttons&32)
+  stylusButton1: StylusButtonAction;
+  stylusButton2: StylusButtonAction;
+  stylusTailEraser: StylusButtonAction;
+  stylusSignatures: Record<StylusSlotId, StylusButtonSignature>;
 }
 
 export const KEYBIND_STORAGE_KEY = "wb_keybinds_v1";
+
+export const DEFAULT_STYLUS_SIGNATURES: Record<StylusSlotId, StylusButtonSignature> = {
+  stylusButton1: {
+    button: 2,
+    buttonsMask: 2,
+    hwLabel: "Button 2 (Secondary / Bottom)",
+  },
+  stylusButton2: {
+    button: 1,
+    buttonsMask: 4,
+    hwLabel: "Button 1 (Middle / Top)",
+  },
+  stylusTailEraser: {
+    button: 5,
+    buttonsMask: 32,
+    hwLabel: "Button 5 (Tail Eraser)",
+  },
+};
 
 export const DEFAULT_KEYBINDS: KeybindConfig = {
   keyboard: {
@@ -41,6 +68,11 @@ export const DEFAULT_KEYBINDS: KeybindConfig = {
   stylusButton1: "eraser",
   stylusButton2: "pan",
   stylusTailEraser: "eraser",
+  stylusSignatures: {
+    stylusButton1: { ...DEFAULT_STYLUS_SIGNATURES.stylusButton1 },
+    stylusButton2: { ...DEFAULT_STYLUS_SIGNATURES.stylusButton2 },
+    stylusTailEraser: { ...DEFAULT_STYLUS_SIGNATURES.stylusTailEraser },
+  },
 };
 
 export const STYLUS_ACTION_OPTIONS: { value: StylusButtonAction; label: string }[] = [
@@ -73,11 +105,103 @@ const VALID_STYLUS_ACTIONS = new Set<StylusButtonAction>([
   "none",
 ]);
 
+function buttonToMask(button: number): number {
+  switch (button) {
+    case 1:
+      return 4;
+    case 2:
+      return 2;
+    case 3:
+      return 8;
+    case 4:
+      return 16;
+    case 5:
+      return 32;
+    default:
+      return 0;
+  }
+}
+
+function maskToButton(mask: number): number {
+  if (mask & 32) return 5;
+  if (mask & 2) return 2;
+  if (mask & 4) return 1;
+  if (mask & 8) return 3;
+  if (mask & 16) return 4;
+  return -1;
+}
+
+function firstNonPrimaryMask(buttons: number): number {
+  for (const bit of [32, 2, 4, 8, 16]) {
+    if ((buttons & bit) !== 0) return bit;
+  }
+  return 0;
+}
+
+function describeSignature(button: number, buttonsMask: number): string {
+  if (button === 5 || (buttonsMask & 32) !== 0) return "Button 5 (Eraser)";
+  if (button === 2 || (buttonsMask & 2) !== 0) return "Button 2 (Secondary)";
+  if (button === 1 || (buttonsMask & 4) !== 0) return "Button 1 (Middle)";
+  if (button === 3 || (buttonsMask & 8) !== 0) return "Button 3 (Side / Back)";
+  if (button === 4 || (buttonsMask & 16) !== 0) return "Button 4 (Side / Fwd)";
+  if (button > 0) return `Button ${button}`;
+  return `Mask ${buttonsMask}`;
+}
+
+export function captureStylusSignature(e: {
+  button: number;
+  buttons: number;
+  pointerType?: string;
+}): StylusButtonSignature | null {
+  let btn = e.button > 0 ? e.button : -1;
+  let mask = firstNonPrimaryMask(e.buttons || 0);
+
+  if (btn <= 0 && mask === 0) {
+    return null;
+  }
+
+  if (btn > 0 && mask === 0) {
+    mask = buttonToMask(btn);
+  } else if (btn <= 0 && mask > 0) {
+    btn = maskToButton(mask);
+  }
+
+  return {
+    button: btn,
+    buttonsMask: mask,
+    hwLabel: describeSignature(btn, mask),
+  };
+}
+
+export function matchesStylusSignature(
+  e: { button: number; buttons: number },
+  sig: StylusButtonSignature | undefined,
+): boolean {
+  if (!sig) return false;
+  if (sig.button > 0 && e.button === sig.button) return true;
+  if (sig.buttonsMask > 1 && ((e.buttons || 0) & sig.buttonsMask) !== 0) return true;
+  return false;
+}
+
+export function cloneDefaultKeybinds(): KeybindConfig {
+  return {
+    keyboard: { ...DEFAULT_KEYBINDS.keyboard },
+    stylusButton1: DEFAULT_KEYBINDS.stylusButton1,
+    stylusButton2: DEFAULT_KEYBINDS.stylusButton2,
+    stylusTailEraser: DEFAULT_KEYBINDS.stylusTailEraser,
+    stylusSignatures: {
+      stylusButton1: { ...DEFAULT_STYLUS_SIGNATURES.stylusButton1 },
+      stylusButton2: { ...DEFAULT_STYLUS_SIGNATURES.stylusButton2 },
+      stylusTailEraser: { ...DEFAULT_STYLUS_SIGNATURES.stylusTailEraser },
+    },
+  };
+}
+
 export function loadKeybinds(): KeybindConfig {
   try {
     const raw = localStorage.getItem(KEYBIND_STORAGE_KEY);
     if (!raw) {
-      return { ...DEFAULT_KEYBINDS, keyboard: { ...DEFAULT_KEYBINDS.keyboard } };
+      return cloneDefaultKeybinds();
     }
     const parsed = JSON.parse(raw) as Partial<KeybindConfig>;
     const mergedKeyboard: Record<KeyboardActionId, string> = {
@@ -96,14 +220,37 @@ export function loadKeybinds(): KeybindConfig {
         ? (val as StylusButtonAction)
         : fallback;
 
+    const mergedSigs: Record<StylusSlotId, StylusButtonSignature> = {
+      stylusButton1: { ...DEFAULT_STYLUS_SIGNATURES.stylusButton1 },
+      stylusButton2: { ...DEFAULT_STYLUS_SIGNATURES.stylusButton2 },
+      stylusTailEraser: { ...DEFAULT_STYLUS_SIGNATURES.stylusTailEraser },
+    };
+
+    if (parsed.stylusSignatures && typeof parsed.stylusSignatures === "object") {
+      for (const slot of ["stylusButton1", "stylusButton2", "stylusTailEraser"] as StylusSlotId[]) {
+        const s = parsed.stylusSignatures[slot];
+        if (s && typeof s.button === "number" && typeof s.buttonsMask === "number") {
+          mergedSigs[slot] = {
+            button: s.button,
+            buttonsMask: s.buttonsMask,
+            hwLabel:
+              typeof s.hwLabel === "string" && s.hwLabel.trim()
+                ? s.hwLabel
+                : describeSignature(s.button, s.buttonsMask),
+          };
+        }
+      }
+    }
+
     return {
       keyboard: mergedKeyboard,
       stylusButton1: pickStylus(parsed.stylusButton1, DEFAULT_KEYBINDS.stylusButton1),
       stylusButton2: pickStylus(parsed.stylusButton2, DEFAULT_KEYBINDS.stylusButton2),
       stylusTailEraser: pickStylus(parsed.stylusTailEraser, DEFAULT_KEYBINDS.stylusTailEraser),
+      stylusSignatures: mergedSigs,
     };
   } catch {
-    return { ...DEFAULT_KEYBINDS, keyboard: { ...DEFAULT_KEYBINDS.keyboard } };
+    return cloneDefaultKeybinds();
   }
 }
 
