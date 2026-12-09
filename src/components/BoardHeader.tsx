@@ -115,10 +115,10 @@ export default function BoardHeader({
   return (
     <header
       data-tauri-drag-region
-      className="relative z-50 px-3 py-1.5 bg-white dark:bg-neutral-900 border-b border-neutral-300 dark:border-neutral-800 flex items-center justify-between gap-3 select-none flex-shrink-0 shadow-2xs"
+      className="relative z-50 px-2.5 sm:px-3 py-1.5 bg-white dark:bg-neutral-900 border-b border-neutral-300 dark:border-neutral-800 flex items-center justify-between gap-2 select-none flex-shrink-0 shadow-2xs"
     >
       {/* Left: Back, Sidebar, Menu, Title */}
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-1 min-w-0">
         <button
           onClick={onBackToDashboard}
           className="w-8 h-8 rounded-lg flex items-center justify-center text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
@@ -156,7 +156,7 @@ export default function BoardHeader({
           onImportPdf={onImportPdf}
         />
 
-        <div className="flex items-center ml-1">
+        <div className="flex items-center ml-1 min-w-0">
           {isEditingTitle ? (
             <input
               ref={titleInputRef}
@@ -171,16 +171,16 @@ export default function BoardHeader({
                   setIsEditingTitle(false);
                 }
               }}
-              className="h-7 px-2 text-xs font-semibold rounded-md bg-neutral-100 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 text-neutral-900 dark:text-neutral-100 outline-none w-44"
+              className="h-7 px-2 text-xs font-semibold rounded-md bg-neutral-100 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 text-neutral-900 dark:text-neutral-100 outline-none w-36 sm:w-44"
             />
           ) : (
             <button
               type="button"
               onClick={() => setIsEditingTitle(true)}
-              className="group h-8 flex items-center gap-1.5 px-2 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
+              className="group h-8 flex items-center gap-1.5 px-2 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors min-w-0"
               title="Rename"
             >
-              <span className="text-xs font-semibold text-neutral-900 dark:text-neutral-100 truncate max-w-[200px]">
+              <span className="text-xs font-semibold text-neutral-900 dark:text-neutral-100 truncate max-w-[110px] sm:max-w-[160px] md:max-w-[200px]">
                 {title || (boardMode === "notebook" ? "Untitled Notebook" : "Untitled Canvas")}
               </span>
               <Edit2
@@ -194,7 +194,7 @@ export default function BoardHeader({
 
       {/* Center: Touch-Friendly Notebook Page Controls */}
       {boardMode === "notebook" && (
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 flex-shrink-0">
           <div className="flex items-center h-8 p-0.5 rounded-lg bg-neutral-100 dark:bg-neutral-800 border border-neutral-200/70 dark:border-neutral-700/60">
             <button
               type="button"
@@ -281,7 +281,7 @@ export default function BoardHeader({
       )}
 
       {/* Right: Settings */}
-      <div className="flex items-center">
+      <div className="flex items-center flex-shrink-0">
         <button
           onClick={onOpenSettings}
           className="w-8 h-8 rounded-lg flex items-center justify-center text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"

@@ -74,7 +74,7 @@ function ToolButton({
 }
 
 function Separator() {
-  return <div className="w-px h-5 bg-neutral-200 dark:bg-neutral-800 mx-1.5" />;
+  return <div className="hidden lg:block w-px h-5 bg-neutral-200 dark:bg-neutral-800 mx-1" />;
 }
 
 export default function Toolbar({
@@ -96,9 +96,9 @@ export default function Toolbar({
   const isCustomColor = !PRESET_COLORS.includes(color);
 
   return (
-    <div className="flex items-center justify-center gap-0.5 px-3 py-1.5 bg-white dark:bg-neutral-900 border-b border-neutral-300 dark:border-neutral-800 select-none flex-shrink-0 z-10 overflow-x-auto shadow-2xs">
+    <div className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1.5 px-2.5 py-1.5 bg-white dark:bg-neutral-900 border-b border-neutral-300 dark:border-neutral-800 select-none flex-shrink-0 z-10 shadow-2xs">
       {/* Primary Drawing Tools */}
-      <div className="flex items-center gap-0.5 p-0.5 rounded-xl bg-neutral-100 dark:bg-neutral-800/80 border border-neutral-300 dark:border-neutral-700">
+      <div className="flex items-center gap-0.5 p-0.5 rounded-xl bg-neutral-100 dark:bg-neutral-800/80 border border-neutral-300 dark:border-neutral-700 flex-shrink-0">
         <ToolButton
           icon={<Pencil size={iconSize} />}
           active={tool === "pen"}
@@ -122,7 +122,7 @@ export default function Toolbar({
       <Separator />
 
       {/* Touch-Friendly Color Swatches */}
-      <div className="flex items-center gap-1 px-0.5">
+      <div className="flex items-center gap-1 px-0.5 flex-shrink-0">
         {PRESET_COLORS.map((c) => {
           const active = color === c;
           return (
@@ -178,7 +178,7 @@ export default function Toolbar({
       <Separator />
 
       {/* Quick Stroke Thickness Presets + Fine Slider */}
-      <div className="flex items-center gap-1.5 px-0.5">
+      <div className="flex items-center gap-1.5 px-0.5 flex-shrink-0">
         <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-neutral-100 dark:bg-neutral-800/80 border border-neutral-300 dark:border-neutral-700">
           {STROKE_PRESETS.map((preset) => {
             const active = strokeWidth === preset.size;
@@ -208,7 +208,7 @@ export default function Toolbar({
           max={64}
           value={strokeWidth}
           onChange={(e) => setStrokeWidth(Number(e.target.value))}
-          className="w-20 accent-neutral-800 dark:accent-neutral-200"
+          className="w-16 sm:w-20 accent-neutral-800 dark:accent-neutral-200"
           title={`Stroke width: ${strokeWidth}px`}
         />
         <span className="text-[11px] font-mono tabular-nums text-neutral-500 w-5 text-right">
@@ -219,7 +219,7 @@ export default function Toolbar({
       <Separator />
 
       {/* Insert Image & History */}
-      <div className="flex items-center gap-0.5">
+      <div className="flex items-center gap-0.5 flex-shrink-0">
         <ToolButton
           icon={<ImagePlus size={iconSize} />}
           onClick={onInsertImage}
