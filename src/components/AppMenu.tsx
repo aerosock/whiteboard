@@ -10,6 +10,7 @@ import {
   FolderOpen,
   Check,
   FileUp,
+  FileDown,
   Package,
 } from "lucide-react";
 import { BoardMode, PaperStyle } from "../lib/storage";
@@ -22,6 +23,8 @@ interface AppMenuProps {
   onOpenSettings: () => void;
   onBackToDashboard: () => void;
   onClearCanvas: () => void;
+  onExportPdf: () => void;
+  isExportingPdf?: boolean;
   onExportPng: () => void;
   onExportWnb: () => void;
   onImportPdf: () => void;
@@ -35,6 +38,8 @@ export default function AppMenu({
   onOpenSettings,
   onBackToDashboard,
   onClearCanvas,
+  onExportPdf,
+  isExportingPdf = false,
   onExportPng,
   onExportWnb,
   onImportPdf,
@@ -154,6 +159,19 @@ export default function AppMenu({
           >
             <FileUp size={14} className="text-neutral-400" />
             <span>Open & Mark up PDF</span>
+          </button>
+
+          {/* Export PDF Document */}
+          <button
+            disabled={isExportingPdf}
+            onClick={() => {
+              setIsOpen(false);
+              onExportPdf();
+            }}
+            className="w-full flex items-center gap-2.5 px-3 py-2 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-50 transition-colors text-left"
+          >
+            <FileDown size={14} className="text-neutral-400" />
+            <span>{isExportingPdf ? "Exporting PDF..." : "Export as PDF"}</span>
           </button>
 
           {/* Export as .wnb Portable File */}

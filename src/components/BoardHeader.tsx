@@ -31,6 +31,8 @@ interface BoardHeaderProps {
   onBackToDashboard: () => void;
   onOpenSettings: () => void;
   onClearCanvas: () => void;
+  onExportPdf: () => void;
+  isExportingPdf?: boolean;
   onExportPng: () => void;
   onExportWnb: () => void;
   onImportPdf: () => void;
@@ -63,6 +65,8 @@ export default function BoardHeader({
   onBackToDashboard,
   onOpenSettings,
   onClearCanvas,
+  onExportPdf,
+  isExportingPdf,
   onExportPng,
   onExportWnb,
   onImportPdf,
@@ -142,6 +146,8 @@ export default function BoardHeader({
           onOpenSettings={onOpenSettings}
           onBackToDashboard={onBackToDashboard}
           onClearCanvas={onClearCanvas}
+          onExportPdf={onExportPdf}
+          isExportingPdf={isExportingPdf}
           onExportPng={onExportPng}
           onExportWnb={onExportWnb}
           onImportPdf={onImportPdf}

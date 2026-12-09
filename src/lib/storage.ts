@@ -12,6 +12,7 @@ export interface LocalBoard {
   pageCount: number;
   pageLayout?: PageLayout;
   pageBackgrounds?: Record<number, string>; // pageIndex -> dataUrl (from PDF or imported document)
+  pdfPageMap?: Record<number, number | null>; // 1-based board page -> 0-based source PDF page (null = blank/added page)
   clampToPages?: boolean;
   thumbnail?: string;
   createdAt: number;

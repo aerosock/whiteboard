@@ -66,6 +66,8 @@ interface CanvasProps {
   strokeWidth: number;
   shapeRegularization?: number;
   holdToSnap?: boolean;
+  palmRejection?: boolean;
+  allowTouchDraw?: boolean;
   theme: EffectiveTheme;
   mode: BoardMode;
   paperStyle: PaperStyle;
@@ -324,6 +326,8 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       strokeWidth,
       shapeRegularization = 40,
       holdToSnap = true,
+      palmRejection = true,
+      allowTouchDraw = false,
       theme,
       mode,
       paperStyle,
@@ -391,6 +395,8 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
     const sizeRef = useRef(strokeWidth);
     const regularizationRef = useRef(shapeRegularization);
     const holdToSnapRef = useRef(holdToSnap);
+    const palmRejectionRef = useRef(palmRejection);
+    const allowTouchDrawRef = useRef(allowTouchDraw);
     const themeRef = useRef(theme);
     const modeRef = useRef(mode);
     const paperRef = useRef(paperStyle);
@@ -419,6 +425,22 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
     const snapGrabStartRef = useRef<{ x: number; y: number } | null>(null);
     const holdAnchorScreenRef = useRef<{ x: number; y: number } | null>(null);
 
+    // Stylus/touch separation & industry-standard palm rejection refs
+    const activePointerIdRef = useRef<number | null>(null);
+    const activePointerTypeRef = useRef<string | null>(null);
+    const tempPenEraserRef = useRef<boolean>(false);
+    const isPenDownRef = useRef<boolean>(false);
+    const isPenHoveringRef = useRef<boolean>(false);
+    const lastPenTimeRef = useRef<number>(0);
+    const rejectedTouchIdsRef = useRef<Set<number>>(new Set());
+    const activeTouchPointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+    const touchGestureRef = useRef<{
+      mode: "pan" | "pinch";
+      lastX: number;
+      lastY: number;
+      lastDist: number;
+    } | null>(null);
+
     // Performance Caching: Precomputed Path2D and Bounding Boxes
     const strokePathCache = useRef<Map<string, Path2D>>(new Map());
     const strokeBBoxCache = useRef<Map<string, { x: number; y: number; w: number; h: number }>>(new Map());
@@ -432,6 +454,8 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
     useEffect(() => { sizeRef.current = strokeWidth; }, [strokeWidth]);
     useEffect(() => { regularizationRef.current = shapeRegularization; }, [shapeRegularization]);
     useEffect(() => { holdToSnapRef.current = holdToSnap; }, [holdToSnap]);
+    useEffect(() => { palmRejectionRef.current = palmRejection; }, [palmRejection]);
+    useEffect(() => { allowTouchDrawRef.current = allowTouchDraw; }, [allowTouchDraw]);
     useEffect(() => { onToolChangeRef.current = onToolChange; }, [onToolChange]);
     useEffect(() => { onBrushSizeChangeRef.current = onBrushSizeChange; }, [onBrushSizeChange]);
     useEffect(() => { onCurrentPageChangeRef.current = onCurrentPageChange; }, [onCurrentPageChange]);
@@ -487,10 +511,17 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       boundsCache.current = null;
       cachedThumbnails.current = {};
 
-      // Preload background images
+      // Sync cached background images cleanly (handles re-import, reordering, deletion)
+      const validNums = new Set(Object.keys(pageBackgrounds).map((k) => Number(k)));
+      for (const existingKey of Array.from(pageBgCache.current.keys())) {
+        if (!validNums.has(existingKey)) {
+          pageBgCache.current.delete(existingKey);
+        }
+      }
       for (const [pageNumStr, dataUrl] of Object.entries(pageBackgrounds)) {
         const num = Number(pageNumStr);
-        if (!pageBgCache.current.has(num)) {
+        const existing = pageBgCache.current.get(num);
+        if (!existing || existing.src !== dataUrl) {
           const img = new Image();
           img.src = dataUrl;
           img.onload = () => redrawAll();
@@ -2309,10 +2340,219 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
     }
 
     // -------------------------
+    //  Stylus / Touch Separation & Palm Rejection
+    // -------------------------
+
+    const PALM_COOLDOWN_MS = 650;
+    const PALM_CONTACT_DOWN_PX = 40;
+    const PALM_CONTACT_MOVE_PX = 48;
+    const PALM_CONTACT_AREA_PX2 = 1400;
+
+    function safeSetPointerCapture(target: EventTarget | null, pointerId: number) {
+      try {
+        (target as Element | null)?.setPointerCapture?.(pointerId);
+      } catch {}
+    }
+
+    function safeReleasePointerCapture(target: EventTarget | null, pointerId: number) {
+      try {
+        const el = target as Element | null;
+        if (el?.hasPointerCapture?.(pointerId)) {
+          el.releasePointerCapture(pointerId);
+        }
+      } catch {}
+    }
+
+    function isPalmContact(e: React.PointerEvent, isMove: boolean): boolean {
+      if (!palmRejectionRef.current) return false;
+      const w = e.width || 0;
+      const h = e.height || 0;
+      if (w <= 1 || h <= 1) return false;
+      const maxDim = isMove ? PALM_CONTACT_MOVE_PX : PALM_CONTACT_DOWN_PX;
+      return Math.max(w, h) > maxDim || w * h > PALM_CONTACT_AREA_PX2;
+    }
+
+    function isPenProximityLocked(): boolean {
+      if (!palmRejectionRef.current) return false;
+      if (isPenDownRef.current || isPenHoveringRef.current) return true;
+      return performance.now() - lastPenTimeRef.current < PALM_COOLDOWN_MS;
+    }
+
+    function resetActiveToolState() {
+      isDrawing.current = false;
+      isPanning.current = false;
+      isDragging.current = false;
+      isResizing.current = false;
+      isRubberBand.current = false;
+      tempPenEraserRef.current = false;
+      activePointerIdRef.current = null;
+      activePointerTypeRef.current = null;
+      cancelHoldTimer();
+      snappedMatchRef.current = null;
+      snapGrabStartRef.current = null;
+      holdAnchorScreenRef.current = null;
+      stabilizerRef.current = null;
+      if (rafId.current !== null) {
+        cancelAnimationFrame(rafId.current);
+        rafId.current = null;
+      }
+      currentPoints.current = [];
+      clearOverlay();
+      if (selection.current.size > 0) drawSelectionOverlay();
+    }
+
+    function abortActiveTouchInteractions(markAsRejected: boolean) {
+      if (markAsRejected) {
+        for (const tid of activeTouchPointersRef.current.keys()) {
+          rejectedTouchIdsRef.current.add(tid);
+        }
+      }
+      activeTouchPointersRef.current.clear();
+      touchGestureRef.current = null;
+      if (activePointerTypeRef.current === "touch") {
+        resetActiveToolState();
+      }
+    }
+
+    function syncTouchGestureFromPointers() {
+      const pts = Array.from(activeTouchPointersRef.current.values());
+      if (pts.length >= 2) {
+        const [p1, p2] = pts;
+        touchGestureRef.current = {
+          mode: "pinch",
+          lastX: (p1.x + p2.x) / 2,
+          lastY: (p1.y + p2.y) / 2,
+          lastDist: Math.max(1, Math.hypot(p2.x - p1.x, p2.y - p1.y)),
+        };
+      } else if (pts.length === 1 && !allowTouchDrawRef.current) {
+        touchGestureRef.current = {
+          mode: "pan",
+          lastX: pts[0].x,
+          lastY: pts[0].y,
+          lastDist: 0,
+        };
+      } else {
+        touchGestureRef.current = null;
+      }
+    }
+
+    function applyTouchGesture(rect: DOMRect | { left: number; top: number; width: number; height: number }) {
+      const gesture = touchGestureRef.current;
+      if (!gesture) return;
+      const pts = Array.from(activeTouchPointersRef.current.values());
+
+      if (gesture.mode === "pinch" && pts.length >= 2) {
+        const [p1, p2] = pts;
+        const midX = (p1.x + p2.x) / 2;
+        const midY = (p1.y + p2.y) / 2;
+        const dist = Math.max(1, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+        const dx = midX - gesture.lastX;
+        const dy = midY - gesture.lastY;
+        const factor = dist / Math.max(1, gesture.lastDist);
+
+        const focalX = midX - rect.left;
+        const focalY = midY - rect.top;
+        const c = cam.current;
+        const newZoom = Math.max(0.1, Math.min(10, c.zoom * factor));
+        const ratio = newZoom / c.zoom;
+
+        cam.current = {
+          x: focalX - (focalX - (c.x + dx)) * ratio,
+          y: focalY - (focalY - (c.y + dy)) * ratio,
+          zoom: newZoom,
+        };
+        gesture.lastX = midX;
+        gesture.lastY = midY;
+        gesture.lastDist = dist;
+        clampCamera();
+        scheduleCameraRedraw();
+      } else if (gesture.mode === "pan" && pts.length === 1) {
+        const p = pts[0];
+        const dx = p.x - gesture.lastX;
+        const dy = p.y - gesture.lastY;
+        cam.current.x += dx;
+        cam.current.y += dy;
+        gesture.lastX = p.x;
+        gesture.lastY = p.y;
+        clampCamera();
+        scheduleCameraRedraw();
+      }
+    }
+
+    function handlePointerEnter(e: React.PointerEvent) {
+      if (e.pointerType === "pen") {
+        isPenHoveringRef.current = true;
+        lastPenTimeRef.current = performance.now();
+        if (palmRejectionRef.current) {
+          abortActiveTouchInteractions(true);
+        }
+      }
+    }
+
+    function handlePointerLeave(e: React.PointerEvent) {
+      if (e.pointerType === "pen") {
+        isPenHoveringRef.current = false;
+        isPenDownRef.current = false;
+        lastPenTimeRef.current = performance.now();
+      }
+    }
+
+    // -------------------------
     //  Pointer Handlers
     // -------------------------
 
     function handlePointerDown(e: React.PointerEvent) {
+      // 1. Stylus / Active Pen: prioritize immediately and reject any active resting palm
+      if (e.pointerType === "pen") {
+        isPenDownRef.current = true;
+        isPenHoveringRef.current = true;
+        lastPenTimeRef.current = performance.now();
+        if (palmRejectionRef.current) {
+          abortActiveTouchInteractions(true);
+        }
+
+        // Support stylus hardware tail/barrel eraser end seamlessly
+        const isTailEraser = e.button === 5 || (e.buttons & 32) !== 0;
+        if (isTailEraser) {
+          activePointerIdRef.current = e.pointerId;
+          activePointerTypeRef.current = "pen";
+          tempPenEraserRef.current = true;
+          isDrawing.current = true;
+          safeSetPointerCapture(e.target, e.pointerId);
+          eraseAt(e.clientX, e.clientY);
+          return;
+        }
+      } else if (e.pointerType === "touch") {
+        // 2. Touch Input: enforce palm rejection + separate touch navigation from drawing
+        if (isPenProximityLocked() || isPalmContact(e, false)) {
+          rejectedTouchIdsRef.current.add(e.pointerId);
+          return;
+        }
+
+        activeTouchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        safeSetPointerCapture(e.target, e.pointerId);
+
+        if (!allowTouchDrawRef.current) {
+          // Industry standard: finger touch navigates (1-finger pan, 2-finger pinch zoom) and never draws
+          syncTouchGestureFromPointers();
+          return;
+        }
+
+        // If finger drawing is explicitly enabled, adding a 2nd finger transitions cleanly to pinch-zoom
+        if (activeTouchPointersRef.current.size >= 2) {
+          if (activePointerTypeRef.current === "touch") {
+            resetActiveToolState();
+          }
+          syncTouchGestureFromPointers();
+          return;
+        }
+      } else {
+        // 3. Mouse / Trackpad: ignore if another pointer stroke is currently active
+        if (activePointerIdRef.current !== null && activePointerIdRef.current !== e.pointerId) {
+          return;
+        }
+      }
+
       const rect = getRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
@@ -2320,9 +2560,11 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
 
       // Middle click or space+click = Pan
       if (e.button === 1 || (e.button === 0 && spaceDown.current)) {
+        activePointerIdRef.current = e.pointerId;
+        activePointerTypeRef.current = e.pointerType;
         isPanning.current = true;
         panStart.current = { x: e.clientX - cam.current.x, y: e.clientY - cam.current.y };
-        (e.target as Element).setPointerCapture(e.pointerId);
+        safeSetPointerCapture(e.target, e.pointerId);
         if (drawRef.current) drawRef.current.style.cursor = "grabbing";
         return;
       }
@@ -2330,7 +2572,9 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
 
       // Select tool
       if (toolRef.current === "select") {
-        (e.target as Element).setPointerCapture(e.pointerId);
+        activePointerIdRef.current = e.pointerId;
+        activePointerTypeRef.current = e.pointerType;
+        safeSetPointerCapture(e.target, e.pointerId);
 
         const handle = hitTestHandle(world.x, world.y);
         if (handle) {
@@ -2401,8 +2645,11 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
         snappedMatchRef.current = null;
         snapGrabStartRef.current = null;
         holdAnchorScreenRef.current = { x: e.clientX, y: e.clientY };
+        activePointerIdRef.current = e.pointerId;
+        activePointerTypeRef.current = e.pointerType;
+        tempPenEraserRef.current = false;
         isDrawing.current = true;
-        (e.target as Element).setPointerCapture(e.pointerId);
+        safeSetPointerCapture(e.target, e.pointerId);
         initStabilizer(px, py, e.timeStamp || performance.now());
         currentPoints.current = [[px, py, e.pressure || 0.5]];
         scheduleActiveDraw();
@@ -2411,13 +2658,65 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
 
       // Eraser tool
       if (toolRef.current === "eraser") {
+        activePointerIdRef.current = e.pointerId;
+        activePointerTypeRef.current = e.pointerType;
         isDrawing.current = true;
-        (e.target as Element).setPointerCapture(e.pointerId);
+        safeSetPointerCapture(e.target, e.pointerId);
         eraseAt(e.clientX, e.clientY);
       }
     }
 
     function handlePointerMove(e: React.PointerEvent) {
+      if (e.pointerType === "pen") {
+        isPenHoveringRef.current = true;
+        lastPenTimeRef.current = performance.now();
+        if (
+          palmRejectionRef.current &&
+          (activeTouchPointersRef.current.size > 0 || activePointerTypeRef.current === "touch")
+        ) {
+          abortActiveTouchInteractions(true);
+        }
+        if (activePointerIdRef.current !== e.pointerId) {
+          return;
+        }
+        if (tempPenEraserRef.current && isDrawing.current) {
+          eraseAt(e.clientX, e.clientY);
+          return;
+        }
+      } else if (e.pointerType === "touch") {
+        if (rejectedTouchIdsRef.current.has(e.pointerId)) {
+          return;
+        }
+        if (isPenProximityLocked() || isPalmContact(e, true)) {
+          rejectedTouchIdsRef.current.add(e.pointerId);
+          activeTouchPointersRef.current.delete(e.pointerId);
+          if (activePointerIdRef.current === e.pointerId) {
+            resetActiveToolState();
+          }
+          if (activeTouchPointersRef.current.size === 0) {
+            touchGestureRef.current = null;
+          } else {
+            syncTouchGestureFromPointers();
+          }
+          return;
+        }
+
+        if (activeTouchPointersRef.current.has(e.pointerId)) {
+          activeTouchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          if (touchGestureRef.current) {
+            applyTouchGesture(getRect());
+            return;
+          }
+        }
+        if (activePointerIdRef.current !== e.pointerId) {
+          return;
+        }
+      } else {
+        if (activePointerIdRef.current !== e.pointerId) {
+          return;
+        }
+      }
+
       const rect = getRect();
       const world = screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
 
@@ -2565,9 +2864,43 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       }
     }
 
-    function handlePointerUp() {
+    function handlePointerUp(e: React.PointerEvent) {
+      rejectedTouchIdsRef.current.delete(e.pointerId);
+      safeReleasePointerCapture(e.target, e.pointerId);
+
+      if (e.pointerType === "pen") {
+        lastPenTimeRef.current = performance.now();
+        isPenDownRef.current = false;
+      } else if (e.pointerType === "touch" && activeTouchPointersRef.current.has(e.pointerId)) {
+        activeTouchPointersRef.current.delete(e.pointerId);
+        if (touchGestureRef.current) {
+          syncTouchGestureFromPointers();
+          if (activePointerIdRef.current !== e.pointerId) {
+            return;
+          }
+        }
+      }
+
+      if (activePointerIdRef.current !== null && activePointerIdRef.current !== e.pointerId) {
+        return;
+      }
+
+      const clearActivePointer = () => {
+        activePointerIdRef.current = null;
+        activePointerTypeRef.current = null;
+        tempPenEraserRef.current = false;
+      };
+
+      if (tempPenEraserRef.current) {
+        isDrawing.current = false;
+        clearActivePointer();
+        clearOverlay();
+        return;
+      }
+
       if (isPanning.current) {
         isPanning.current = false;
+        clearActivePointer();
         if (drawRef.current) {
           drawRef.current.style.cursor =
             toolRef.current === "select" ? "default" : "crosshair";
@@ -2577,15 +2910,16 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
 
       if (isRubberBand.current) {
         isRubberBand.current = false;
+        clearActivePointer();
         const s = rubberStart.current;
-        const e = rubberEnd.current;
-        const rw = Math.abs(e.x - s.x);
-        const rh = Math.abs(e.y - s.y);
+        const end = rubberEnd.current;
+        const rw = Math.abs(end.x - s.x);
+        const rh = Math.abs(end.y - s.y);
         const minSize = 5 / cam.current.zoom;
 
         if (rw > minSize && rh > minSize) {
-          const rx = Math.min(s.x, e.x);
-          const ry = Math.min(s.y, e.y);
+          const rx = Math.min(s.x, end.x);
+          const ry = Math.min(s.y, end.y);
           const ids = elementsInRect(rx, ry, rw, rh);
           selection.current = new Set(ids);
           drawSelectionOverlay();
@@ -2598,6 +2932,7 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
 
       if (isDragging.current) {
         isDragging.current = false;
+        clearActivePointer();
         commitSelectionMove();
         return;
       }
@@ -2605,6 +2940,7 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       if (isResizing.current) {
         isResizing.current = false;
         resizeCorner.current = null;
+        clearActivePointer();
         const id = Array.from(selection.current)[0];
         const img = images.current.find((i) => i.id === id);
         if (img) {
@@ -2622,8 +2958,12 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
         return;
       }
 
-      if (!isDrawing.current) return;
+      if (!isDrawing.current) {
+        clearActivePointer();
+        return;
+      }
       isDrawing.current = false;
+      clearActivePointer();
       cancelHoldTimer();
       stabilizerRef.current = null;
       if (rafId.current !== null) {
@@ -2677,23 +3017,28 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       clearOverlay();
     }
 
-    function handlePointerCancel() {
-      isDrawing.current = false;
-      isPanning.current = false;
-      isDragging.current = false;
-      isResizing.current = false;
-      isRubberBand.current = false;
-      cancelHoldTimer();
-      snappedMatchRef.current = null;
-      snapGrabStartRef.current = null;
-      holdAnchorScreenRef.current = null;
-      stabilizerRef.current = null;
-      if (rafId.current !== null) {
-        cancelAnimationFrame(rafId.current);
-        rafId.current = null;
+    function handlePointerCancel(e: React.PointerEvent) {
+      rejectedTouchIdsRef.current.delete(e.pointerId);
+      safeReleasePointerCapture(e.target, e.pointerId);
+
+      if (e.pointerType === "pen") {
+        isPenDownRef.current = false;
+        isPenHoveringRef.current = false;
+        lastPenTimeRef.current = performance.now();
+      } else if (e.pointerType === "touch") {
+        activeTouchPointersRef.current.delete(e.pointerId);
+        if (touchGestureRef.current) {
+          syncTouchGestureFromPointers();
+          if (activePointerIdRef.current !== e.pointerId) {
+            return;
+          }
+        }
       }
-      currentPoints.current = [];
-      clearOverlay();
+
+      if (activePointerIdRef.current !== null && activePointerIdRef.current !== e.pointerId) {
+        return;
+      }
+      resetActiveToolState();
     }
 
     function clearOverlay() {
@@ -3192,7 +3537,7 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       <div
         ref={containerRef}
         className="relative flex-1 overflow-hidden select-none"
-        style={{ contain: "strict" }}
+        style={{ contain: "strict", touchAction: "none" }}
         onDragOver={handleDragOver}
         onDrop={handleDrop}
       >
@@ -3208,10 +3553,13 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
           ref={drawRef}
           className="absolute inset-0"
           style={{ touchAction: "none" }}
+          onPointerEnter={handlePointerEnter}
+          onPointerLeave={handlePointerLeave}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerCancel}
+          onContextMenu={(e) => e.preventDefault()}
         />
       </div>
     );

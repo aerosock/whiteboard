@@ -32,6 +32,10 @@ interface SettingsModalProps {
   onShapeRegularizationChange: (value: number) => void;
   holdToSnap: boolean;
   onHoldToSnapChange: (enabled: boolean) => void;
+  palmRejection: boolean;
+  onPalmRejectionChange: (enabled: boolean) => void;
+  allowTouchDraw: boolean;
+  onAllowTouchDrawChange: (enabled: boolean) => void;
 }
 
 type CategoryId = "appearance" | "canvas" | "ink" | "shortcuts" | "storage" | "ai";
@@ -64,7 +68,7 @@ const CATEGORIES: CategoryDef[] = [
     group: "PEN & INPUT",
     label: "Ink & Shapes",
     icon: <Shapes size={15} />,
-    keywords: "shape recognition regularization blend smooth circle rectangle triangle line hold snap stabilization",
+    keywords: "shape recognition regularization blend smooth circle rectangle triangle line hold snap stabilization touch stylus pen palm rejection finger pinch zoom pan wacom eraser",
   },
   {
     id: "shortcuts",
@@ -110,6 +114,8 @@ const SHORTCUTS: { action: string; keys: string }[] = [
   { action: "Undo / Redo", keys: "Ctrl + Z  /  Ctrl + Shift + Z" },
   { action: "Paste Image", keys: "Ctrl + V" },
   { action: "Delete Selection", keys: "Del / Backspace" },
+  { action: "Touch Pan / Pinch Zoom", keys: "1-Finger Drag  /  2-Finger Pinch" },
+  { action: "Stylus Tail Eraser", keys: "Flip Stylus Eraser End" },
 ];
 
 function formatBytes(bytes: number): string {
@@ -131,6 +137,10 @@ export default function SettingsModal({
   onShapeRegularizationChange,
   holdToSnap,
   onHoldToSnapChange,
+  palmRejection,
+  onPalmRejectionChange,
+  allowTouchDraw,
+  onAllowTouchDrawChange,
 }: SettingsModalProps) {
   const { mode, setMode } = useTheme();
   const [activeCategory, setActiveCategory] = useState<CategoryId>("appearance");
@@ -703,6 +713,93 @@ export default function SettingsModal({
                         className="w-4 h-4 rounded-full"
                         style={{
                           backgroundColor: holdToSnap
+                            ? "var(--btn-primary-text)"
+                            : "var(--bg-panel)",
+                        }}
+                      />
+                    </div>
+                  </button>
+                </section>
+
+                {/* Stylus & Touch Input */}
+                <section
+                  className="space-y-2.5 pt-4 border-t"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  <div>
+                    <h3 className="text-xs font-semibold">Stylus & Touch Input</h3>
+                    <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                      Separate active digitizer pens from capacitive finger touch on 2-in-1 displays.
+                    </p>
+                  </div>
+
+                  {/* Palm Rejection Toggle */}
+                  <button
+                    type="button"
+                    onClick={() => onPalmRejectionChange(!palmRejection)}
+                    className="w-full flex items-center justify-between px-3.5 py-3 rounded-lg border text-left cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor: "var(--bg-app)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    <div className="pr-4">
+                      <div className="text-xs font-semibold">Palm Rejection</div>
+                      <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                        Ignores resting hand touch while the stylus is active or hovering near the
+                        screen, and filters oversized palm contacts.
+                      </div>
+                    </div>
+                    <div
+                      className="w-9 h-5 rounded-full flex items-center p-0.5 flex-shrink-0 transition-colors"
+                      style={{
+                        backgroundColor: palmRejection
+                          ? "var(--btn-primary-bg)"
+                          : "var(--border-color)",
+                        justifyContent: palmRejection ? "flex-end" : "flex-start",
+                      }}
+                    >
+                      <div
+                        className="w-4 h-4 rounded-full"
+                        style={{
+                          backgroundColor: palmRejection
+                            ? "var(--btn-primary-text)"
+                            : "var(--bg-panel)",
+                        }}
+                      />
+                    </div>
+                  </button>
+
+                  {/* Draw with Touch Toggle */}
+                  <button
+                    type="button"
+                    onClick={() => onAllowTouchDrawChange(!allowTouchDraw)}
+                    className="w-full flex items-center justify-between px-3.5 py-3 rounded-lg border text-left cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor: "var(--bg-app)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    <div className="pr-4">
+                      <div className="text-xs font-semibold">Draw with Touch</div>
+                      <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                        When off, touch only pans and pinch-zooms; only stylus and mouse draw. When
+                        on, single-finger touch draws and two fingers pinch-zoom.
+                      </div>
+                    </div>
+                    <div
+                      className="w-9 h-5 rounded-full flex items-center p-0.5 flex-shrink-0 transition-colors"
+                      style={{
+                        backgroundColor: allowTouchDraw
+                          ? "var(--btn-primary-bg)"
+                          : "var(--border-color)",
+                        justifyContent: allowTouchDraw ? "flex-end" : "flex-start",
+                      }}
+                    >
+                      <div
+                        className="w-4 h-4 rounded-full"
+                        style={{
+                          backgroundColor: allowTouchDraw
                             ? "var(--btn-primary-text)"
                             : "var(--bg-panel)",
                         }}

@@ -21,6 +21,7 @@ import {
   PaperStyle,
 } from "../lib/storage";
 import { importBoardPackage, loadPdfPagesAsImages } from "../lib/document";
+import { saveBoardPdfBytes, deleteBoardPdfBytes } from "../lib/pdfStore";
 
 interface DashboardProps {
   onOpenBoard: (board: {
@@ -191,18 +192,22 @@ export default function Dashboard({
 
     try {
       if (file.name.endsWith(".pdf") || file.type === "application/pdf") {
-        const { pageImages, pageCount } = await loadPdfPagesAsImages(
+        const { pageImages, pageCount, pdfBytes } = await loadPdfPagesAsImages(
           file,
           (curr, total) => setLoadingMsg(`Page ${curr}/${total}`),
         );
 
         const pageBackgrounds: Record<number, string> = {};
+        const pdfPageMap: Record<number, number | null> = {};
         pageImages.forEach((img, idx) => {
           pageBackgrounds[idx + 1] = img;
+          pdfPageMap[idx + 1] = idx;
         });
 
         const id = "b_" + Math.random().toString(36).slice(2, 10);
         const title = file.name.replace(/\.pdf$/i, "");
+
+        await saveBoardPdfBytes(id, pdfBytes);
 
         const newBoard: LocalBoard = {
           id,
@@ -212,6 +217,7 @@ export default function Dashboard({
           pageCount,
           pageLayout: "single",
           pageBackgrounds,
+          pdfPageMap,
           createdAt: Date.now(),
           updatedAt: Date.now(),
         };
@@ -253,6 +259,7 @@ export default function Dashboard({
     localStorage.removeItem(`wb_redo_${id}`);
     localStorage.removeItem(`wb_cam_${id}`);
     localStorage.removeItem(`wb_thumb_${id}`);
+    void deleteBoardPdfBytes(id);
   }
 
   function handleDeleteBoard(id: string, e: React.MouseEvent) {

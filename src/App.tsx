@@ -14,7 +14,8 @@ import {
   saveLocalBoard,
   getLocalBoard,
 } from "./lib/storage";
-import { exportBoardPackage, loadPdfPagesAsImages } from "./lib/document";
+import { exportBoardPackage, loadPdfPagesAsImages, downloadBoardAsPdf } from "./lib/document";
+import { getBoardPdfBytes, saveBoardPdfBytes } from "./lib/pdfStore";
 
 interface ActiveBoard {
   id: string;
@@ -24,6 +25,7 @@ interface ActiveBoard {
   pageCount: number;
   pageLayout?: PageLayout;
   pageBackgrounds?: Record<number, string>;
+  pdfPageMap?: Record<number, number | null>;
   clampToPages?: boolean;
 }
 
@@ -42,6 +44,8 @@ function App() {
   const [pageCount, setPageCount] = useState(1);
   const [pageLayout, setPageLayout] = useState<PageLayout>("single");
   const [pageBackgrounds, setPageBackgrounds] = useState<Record<number, string>>({});
+  const [pdfPageMap, setPdfPageMap] = useState<Record<number, number | null> | undefined>(undefined);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [clampToPages, setClampToPages] = useState(true);
   const [thumbnails, setThumbnails] = useState<Record<number, string>>({});
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
@@ -59,6 +63,14 @@ function App() {
     const saved = localStorage.getItem("wb_hold_to_snap");
     return saved !== null ? saved !== "false" : true;
   });
+  const [palmRejection, setPalmRejection] = useState<boolean>(() => {
+    const saved = localStorage.getItem("wb_palm_rejection");
+    return saved !== null ? saved !== "false" : true;
+  });
+  const [allowTouchDraw, setAllowTouchDraw] = useState<boolean>(() => {
+    const saved = localStorage.getItem("wb_allow_touch_draw");
+    return saved !== null ? saved === "true" : false;
+  });
   const canvasRef = useRef<CanvasHandle>(null);
 
   function handleShapeRegularizationChange(value: number) {
@@ -70,6 +82,16 @@ function App() {
   function handleHoldToSnapChange(enabled: boolean) {
     setHoldToSnap(enabled);
     localStorage.setItem("wb_hold_to_snap", String(enabled));
+  }
+
+  function handlePalmRejectionChange(enabled: boolean) {
+    setPalmRejection(enabled);
+    localStorage.setItem("wb_palm_rejection", String(enabled));
+  }
+
+  function handleAllowTouchDrawChange(enabled: boolean) {
+    setAllowTouchDraw(enabled);
+    localStorage.setItem("wb_allow_touch_draw", String(enabled));
   }
 
   function handleOpenBoard(board: {
@@ -86,6 +108,7 @@ function App() {
     const minPages = MIN_PAGES_FOR_LAYOUT[layout] || 1;
     const pages = Math.max(local ? local.pageCount : 1, minPages);
     const bgs = local?.pageBackgrounds || {};
+    const pMap = local?.pdfPageMap;
     const clamp = local?.clampToPages !== undefined ? local.clampToPages : true;
 
     setBoardMode(mode);
@@ -94,6 +117,7 @@ function App() {
     setCurrentPage(1);
     setPageLayout(layout);
     setPageBackgrounds(bgs);
+    setPdfPageMap(pMap);
     setClampToPages(clamp);
 
     setActiveBoard({
@@ -104,6 +128,7 @@ function App() {
       pageCount: pages,
       pageLayout: layout,
       pageBackgrounds: bgs,
+      pdfPageMap: pMap,
       clampToPages: clamp,
     });
     setView("board");
@@ -127,6 +152,7 @@ function App() {
       pageCount: updates.pageCount !== undefined ? updates.pageCount : pageCount,
       pageLayout: updates.pageLayout !== undefined ? updates.pageLayout : pageLayout,
       pageBackgrounds: updates.pageBackgrounds !== undefined ? updates.pageBackgrounds : pageBackgrounds,
+      pdfPageMap: updates.pdfPageMap !== undefined ? updates.pdfPageMap : pdfPageMap,
       clampToPages: updates.clampToPages !== undefined ? updates.clampToPages : clampToPages,
       createdAt: local ? local.createdAt : Date.now(),
       updatedAt: Date.now(),
@@ -197,6 +223,18 @@ function App() {
       }
     }
 
+    let nextPdfMap: Record<number, number | null> | undefined;
+    if (pdfPageMap) {
+      nextPdfMap = {};
+      for (const [k, v] of Object.entries(pdfPageMap)) {
+        const pNum = Number(k);
+        if (pNum > pageIndex) nextPdfMap[pNum + 1] = v;
+        else nextPdfMap[pNum] = v;
+      }
+      nextPdfMap[pageIndex + 1] = null;
+      setPdfPageMap(nextPdfMap);
+    }
+
     setPageCount(newCount);
     setCurrentPage(pageIndex + 1);
     setPageBackgrounds(newBgs);
@@ -211,7 +249,11 @@ function App() {
     });
 
     canvasRef.current?.setElements(shiftedStrokes, shiftedImages);
-    saveBoardMeta({ pageCount: newCount, pageBackgrounds: newBgs });
+    saveBoardMeta({
+      pageCount: newCount,
+      pageBackgrounds: newBgs,
+      ...(nextPdfMap ? { pdfPageMap: nextPdfMap } : {}),
+    });
     setTimeout(() => canvasRef.current?.focusPage(pageIndex + 1), 50);
   }
 
@@ -243,6 +285,18 @@ function App() {
       }
     }
 
+    let nextPdfMap: Record<number, number | null> | undefined;
+    if (pdfPageMap) {
+      nextPdfMap = {};
+      for (const [k, v] of Object.entries(pdfPageMap)) {
+        const pNum = Number(k);
+        if (pNum >= pageIndex) nextPdfMap[pNum + 1] = v;
+        else nextPdfMap[pNum] = v;
+      }
+      nextPdfMap[pageIndex] = null;
+      setPdfPageMap(nextPdfMap);
+    }
+
     setPageCount(newCount);
     setCurrentPage(pageIndex);
     setPageBackgrounds(newBgs);
@@ -257,7 +311,11 @@ function App() {
     });
 
     canvasRef.current?.setElements(shiftedStrokes, shiftedImages);
-    saveBoardMeta({ pageCount: newCount, pageBackgrounds: newBgs });
+    saveBoardMeta({
+      pageCount: newCount,
+      pageBackgrounds: newBgs,
+      ...(nextPdfMap ? { pdfPageMap: nextPdfMap } : {}),
+    });
     setTimeout(() => canvasRef.current?.focusPage(pageIndex), 50);
   }
 
@@ -309,6 +367,18 @@ function App() {
       newBgs[targetPage] = pageBackgrounds[pageIndex];
     }
 
+    let nextPdfMap: Record<number, number | null> | undefined;
+    if (pdfPageMap) {
+      nextPdfMap = {};
+      for (const [k, v] of Object.entries(pdfPageMap)) {
+        const pNum = Number(k);
+        if (pNum > pageIndex) nextPdfMap[pNum + 1] = v;
+        else nextPdfMap[pNum] = v;
+      }
+      nextPdfMap[targetPage] = pdfPageMap[pageIndex] ?? null;
+      setPdfPageMap(nextPdfMap);
+    }
+
     setPageCount(newCount);
     setCurrentPage(targetPage);
     setPageBackgrounds(newBgs);
@@ -324,7 +394,11 @@ function App() {
     });
 
     canvasRef.current?.setElements([...shiftedStrokes, ...clonedStrokes], [...shiftedImages, ...clonedImages]);
-    saveBoardMeta({ pageCount: newCount, pageBackgrounds: newBgs });
+    saveBoardMeta({
+      pageCount: newCount,
+      pageBackgrounds: newBgs,
+      ...(nextPdfMap ? { pdfPageMap: nextPdfMap } : {}),
+    });
     setTimeout(() => canvasRef.current?.focusPage(targetPage), 50);
   }
 
@@ -370,6 +444,15 @@ function App() {
       newBgs[mapIndex(Number(k))] = v;
     }
 
+    let nextPdfMap: Record<number, number | null> | undefined;
+    if (pdfPageMap) {
+      nextPdfMap = {};
+      for (const [k, v] of Object.entries(pdfPageMap)) {
+        nextPdfMap[mapIndex(Number(k))] = v;
+      }
+      setPdfPageMap(nextPdfMap);
+    }
+
     setPageBackgrounds(newBgs);
     setThumbnails((prev) => {
       const next: Record<number, string> = {};
@@ -381,7 +464,10 @@ function App() {
 
     setCurrentPage(toIndex);
     canvasRef.current?.setElements(remappedStrokes, remappedImages);
-    saveBoardMeta({ pageBackgrounds: newBgs });
+    saveBoardMeta({
+      pageBackgrounds: newBgs,
+      ...(nextPdfMap ? { pdfPageMap: nextPdfMap } : {}),
+    });
     setTimeout(() => canvasRef.current?.focusPage(toIndex), 50);
   }
 
@@ -422,6 +508,18 @@ function App() {
       }
     }
 
+    let nextPdfMap: Record<number, number | null> | undefined;
+    if (pdfPageMap) {
+      nextPdfMap = {};
+      for (const [k, v] of Object.entries(pdfPageMap)) {
+        const pNum = Number(k);
+        if (pNum === pageIndex) continue;
+        if (pNum > pageIndex) nextPdfMap[pNum - 1] = v;
+        else nextPdfMap[pNum] = v;
+      }
+      setPdfPageMap(nextPdfMap);
+    }
+
     const nextCurrent = currentPage > newCount ? newCount : currentPage;
     setPageCount(newCount);
     setCurrentPage(nextCurrent);
@@ -438,7 +536,11 @@ function App() {
     });
 
     canvasRef.current?.setElements(keptStrokes, keptImages);
-    saveBoardMeta({ pageCount: newCount, pageBackgrounds: newBgs });
+    saveBoardMeta({
+      pageCount: newCount,
+      pageBackgrounds: newBgs,
+      ...(nextPdfMap ? { pdfPageMap: nextPdfMap } : {}),
+    });
     setTimeout(() => canvasRef.current?.focusPage(nextCurrent), 50);
   }
 
@@ -480,6 +582,35 @@ function App() {
     exportBoardPackage(local, strokes, images, pageBackgrounds);
   }
 
+  async function handleExportPdf() {
+    if (!activeBoard || isExportingPdf) return;
+    setIsExportingPdf(true);
+    try {
+      const strokes = canvasRef.current?.getStrokes() || [];
+      const images = canvasRef.current?.getImages() || [];
+      const local = getLocalBoard(activeBoard.id);
+      const boardSnapshot: LocalBoard = {
+        id: activeBoard.id,
+        title: activeBoard.title,
+        mode: boardMode,
+        paperStyle,
+        pageCount,
+        pageLayout,
+        pageBackgrounds,
+        pdfPageMap,
+        clampToPages,
+        createdAt: local?.createdAt || Date.now(),
+        updatedAt: Date.now(),
+      };
+      const originalPdfBytes = await getBoardPdfBytes(activeBoard.id);
+      await downloadBoardAsPdf(boardSnapshot, strokes, images, pageBackgrounds, originalPdfBytes);
+    } catch (err: any) {
+      alert("Failed to export PDF: " + (err?.message || err));
+    } finally {
+      setIsExportingPdf(false);
+    }
+  }
+
   function handleImportPdf() {
     const input = document.createElement("input");
     input.type = "file";
@@ -489,21 +620,29 @@ function App() {
       if (!file) return;
 
       try {
-        const { pageImages, pageCount: pdfPages } = await loadPdfPagesAsImages(file);
+        const { pageImages, pageCount: pdfPages, pdfBytes } = await loadPdfPagesAsImages(file);
         const newBgs: Record<number, string> = {};
+        const newPdfMap: Record<number, number | null> = {};
         pageImages.forEach((img, idx) => {
           newBgs[idx + 1] = img;
+          newPdfMap[idx + 1] = idx;
         });
+
+        if (activeBoard) {
+          await saveBoardPdfBytes(activeBoard.id, pdfBytes);
+        }
 
         setBoardMode("notebook");
         setPageCount(pdfPages);
         setPageBackgrounds(newBgs);
+        setPdfPageMap(newPdfMap);
         setPaperStyle("blank");
 
         saveBoardMeta({
           mode: "notebook",
           pageCount: pdfPages,
           pageBackgrounds: newBgs,
+          pdfPageMap: newPdfMap,
           paperStyle: "blank",
         });
 
@@ -546,6 +685,8 @@ function App() {
               onBackToDashboard={handleBackToDashboard}
               onOpenSettings={() => setIsSettingsOpen(true)}
               onClearCanvas={() => canvasRef.current?.clear()}
+              onExportPdf={handleExportPdf}
+              isExportingPdf={isExportingPdf}
               onExportPng={handleExportPng}
               onExportWnb={handleExportWnb}
               onImportPdf={handleImportPdf}
@@ -596,6 +737,8 @@ function App() {
               strokeWidth={strokeWidth}
               shapeRegularization={shapeRegularization}
               holdToSnap={holdToSnap}
+              palmRejection={palmRejection}
+              allowTouchDraw={allowTouchDraw}
               theme={effectiveTheme}
               mode={boardMode}
               paperStyle={paperStyle}
@@ -627,6 +770,10 @@ function App() {
         onShapeRegularizationChange={handleShapeRegularizationChange}
         holdToSnap={holdToSnap}
         onHoldToSnapChange={handleHoldToSnapChange}
+        palmRejection={palmRejection}
+        onPalmRejectionChange={handlePalmRejectionChange}
+        allowTouchDraw={allowTouchDraw}
+        onAllowTouchDrawChange={handleAllowTouchDrawChange}
       />
     </div>
   );
