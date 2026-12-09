@@ -9,6 +9,7 @@ import {
   ImagePlus,
   Pipette,
 } from "lucide-react";
+import { KeybindConfig, DEFAULT_KEYBINDS, formatBindingDisplay } from "../lib/keybinds";
 
 interface ToolbarProps {
   tool: string;
@@ -17,6 +18,7 @@ interface ToolbarProps {
   setColor: (c: string) => void;
   strokeWidth: number;
   setStrokeWidth: (w: number) => void;
+  keybinds?: KeybindConfig;
   onUndo: () => void;
   onRedo: () => void;
   onClear: () => void;
@@ -82,6 +84,7 @@ export default function Toolbar({
   setColor,
   strokeWidth,
   setStrokeWidth,
+  keybinds = DEFAULT_KEYBINDS,
   onUndo,
   onRedo,
   onClear,
@@ -100,19 +103,19 @@ export default function Toolbar({
           icon={<Pencil size={iconSize} />}
           active={tool === "pen"}
           onClick={() => setTool("pen")}
-          title="Pen (P)"
+          title={`Pen (${formatBindingDisplay(keybinds.keyboard.penTool)})`}
         />
         <ToolButton
           icon={<MousePointer2 size={iconSize} />}
           active={tool === "select"}
           onClick={() => setTool("select")}
-          title="Select (V)"
+          title={`Select (${formatBindingDisplay(keybinds.keyboard.selectTool)})`}
         />
         <ToolButton
           icon={<Eraser size={iconSize} />}
           active={tool === "eraser"}
           onClick={() => setTool("eraser")}
-          title="Eraser (E)"
+          title={`Eraser (${formatBindingDisplay(keybinds.keyboard.eraserTool)})`}
         />
       </div>
 
@@ -225,12 +228,12 @@ export default function Toolbar({
         <ToolButton
           icon={<Undo2 size={iconSize} />}
           onClick={onUndo}
-          title="Undo (Ctrl+Z)"
+          title={`Undo (${formatBindingDisplay(keybinds.keyboard.undo)})`}
         />
         <ToolButton
           icon={<Redo2 size={iconSize} />}
           onClick={onRedo}
-          title="Redo (Ctrl+Shift+Z)"
+          title={`Redo (${formatBindingDisplay(keybinds.keyboard.redo)})`}
         />
         <ToolButton
           icon={<Trash2 size={iconSize} />}

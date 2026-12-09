@@ -427,6 +427,7 @@ async function drawElementsOnPage(
   canvasSpanW: number,
   canvasSpanH: number,
   imageCache: Map<string, PDFImage>,
+  hasDocumentBg: boolean,
 ): Promise<void> {
   const box = page.getCropBox() || page.getMediaBox();
   const angle = normalizeRotation(page.getRotation().angle);
@@ -468,8 +469,8 @@ async function drawElementsOnPage(
     const pts = stroke.points;
     if (!pts || pts.length === 0) continue;
 
-    // Export dark-mode strokes using light-paper adaptive contrast so black/white ink stays legible
-    const exportCssColor = getAdaptiveStrokeColor(stroke.color, "light");
+    // Document/PDF pages preserve raw chosen ink colors; standard dark-mode boards adapt to light paper
+    const exportCssColor = hasDocumentBg ? stroke.color : getAdaptiveStrokeColor(stroke.color, "light");
     const { color: pdfColor, opacity } = parseCssColorToPdf(exportCssColor);
     const widthPts = Math.max(0.25, stroke.size * strokeScale);
 
@@ -562,6 +563,7 @@ export async function exportBoardAsPdf(
           CANVAS_PAGE_W,
           CANVAS_PAGE_H,
           imageCache,
+          true,
         );
         continue;
       }
@@ -585,6 +587,7 @@ export async function exportBoardAsPdf(
             CANVAS_PAGE_W,
             CANVAS_PAGE_H,
             imageCache,
+            true,
           );
           continue;
         } catch (err) {
@@ -604,6 +607,7 @@ export async function exportBoardAsPdf(
         CANVAS_PAGE_W,
         CANVAS_PAGE_H,
         imageCache,
+        false,
       );
     }
 
@@ -654,7 +658,7 @@ export async function exportBoardAsPdf(
   }
 
   const page = outPdf.addPage([pageW, pageH]);
-  await drawElementsOnPage(outPdf, page, strokes, images, originX, originY, spanW, spanH, imageCache);
+  await drawElementsOnPage(outPdf, page, strokes, images, originX, originY, spanW, spanH, imageCache, false);
   return outPdf.save();
 }
 

@@ -73,9 +73,39 @@ pub fn run() {
             read_clipboard_image
         ])
         .setup(|app| {
-            if is_tiling_wm() {
-                if let Some(window) = app.get_webview_window("main") {
+            if let Some(window) = app.get_webview_window("main") {
+                if is_tiling_wm() {
                     let _ = window.set_decorations(false);
+                }
+
+                #[cfg(target_os = "linux")]
+                {
+                    let _ = window.with_webview(|webview| {
+                        use webkit2gtk::glib::object::ObjectExt;
+                        use webkit2gtk::{SettingsExt, WebViewExt};
+
+                        let wv = webview.inner();
+                        if let Some(settings) = wv.settings() {
+                            settings.set_enable_back_forward_navigation_gestures(false);
+                        }
+                        wv.set_zoom_level(1.0);
+                        wv.connect_zoom_level_notify(|view| {
+                            if (view.zoom_level() - 1.0).abs() > f64::EPSILON {
+                                view.set_zoom_level(1.0);
+                            }
+                        });
+
+                        // Strip WebKitGTK's native pinch-zoom and swipe gestures while keeping
+                        // touch/pointer events flowing to the canvas handler. Do not steal/unref
+                        // these GObjects because WebKitGTK owns their lifetime.
+                        unsafe {
+                            for key in ["wk-view-zoom-gesture", "wk-view-swipe-gesture"] {
+                                if let Some(gesture_ptr) = wv.data::<gobject_sys::GObject>(key) {
+                                    gobject_sys::g_signal_handlers_destroy(gesture_ptr.as_ptr());
+                                }
+                            }
+                        }
+                    });
                 }
             }
             Ok(())

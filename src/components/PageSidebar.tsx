@@ -263,7 +263,7 @@ export default function PageSidebar({
       {/* Pages Thumbnail List */}
       <div
         ref={listContainerRef}
-        className="flex-1 p-3 overflow-y-auto space-y-3"
+        className="flex-1 p-3 overflow-y-auto touch-pan-y space-y-3"
         onDragOver={(e) => e.preventDefault()}
       >
         {Array.from({ length: pageCount }, (_, i) => i + 1).map((pageNum) => {

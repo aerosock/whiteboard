@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import Canvas, { CanvasHandle } from "./components/Canvas";
 import Toolbar from "./components/Toolbar";
 import BoardHeader from "./components/BoardHeader";
@@ -16,6 +16,12 @@ import {
 } from "./lib/storage";
 import { exportBoardPackage, loadPdfPagesAsImages, downloadBoardAsPdf } from "./lib/document";
 import { getBoardPdfBytes, saveBoardPdfBytes } from "./lib/pdfStore";
+import {
+  KeybindConfig,
+  loadKeybinds,
+  saveKeybinds,
+  matchesKeybind,
+} from "./lib/keybinds";
 
 interface ActiveBoard {
   id: string;
@@ -71,7 +77,58 @@ function App() {
     const saved = localStorage.getItem("wb_allow_touch_draw");
     return saved !== null ? saved === "true" : false;
   });
+  const [keybinds, setKeybinds] = useState<KeybindConfig>(() => loadKeybinds());
   const canvasRef = useRef<CanvasHandle>(null);
+
+  // Block browser / WebKit visual-viewport pinch zoom & accidental UI wheel scaling globally
+  useEffect(() => {
+    const blockGesture = (e: Event) => e.preventDefault();
+    const blockMultiTouch = (e: TouchEvent) => {
+      if (e.touches.length >= 2) e.preventDefault();
+    };
+    const blockCtrlWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) e.preventDefault();
+    };
+
+    window.addEventListener("gesturestart", blockGesture, { passive: false });
+    window.addEventListener("gesturechange", blockGesture, { passive: false });
+    window.addEventListener("gestureend", blockGesture, { passive: false });
+    window.addEventListener("touchstart", blockMultiTouch, { passive: false });
+    window.addEventListener("touchmove", blockMultiTouch, { passive: false });
+    window.addEventListener("wheel", blockCtrlWheel, { passive: false });
+
+    return () => {
+      window.removeEventListener("gesturestart", blockGesture);
+      window.removeEventListener("gesturechange", blockGesture);
+      window.removeEventListener("gestureend", blockGesture);
+      window.removeEventListener("touchstart", blockMultiTouch);
+      window.removeEventListener("touchmove", blockMultiTouch);
+      window.removeEventListener("wheel", blockCtrlWheel);
+    };
+  }, []);
+
+  // Custom keybind for toggling Pages Sidebar
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (view !== "board" || boardMode !== "notebook" || isSettingsOpen) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.getAttribute("data-keybind-recording") === "true")
+      ) {
+        return;
+      }
+      if (matchesKeybind(e, keybinds.keyboard.toggleSidebar)) {
+        e.preventDefault();
+        setIsSidebarOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [view, boardMode, isSettingsOpen, keybinds]);
 
   function handleShapeRegularizationChange(value: number) {
     const clamped = Math.max(0, Math.min(100, Math.round(value)));
@@ -92,6 +149,11 @@ function App() {
   function handleAllowTouchDrawChange(enabled: boolean) {
     setAllowTouchDraw(enabled);
     localStorage.setItem("wb_allow_touch_draw", String(enabled));
+  }
+
+  function handleKeybindsChange(next: KeybindConfig) {
+    setKeybinds(next);
+    saveKeybinds(next);
   }
 
   function handleOpenBoard(board: {
@@ -682,6 +744,7 @@ function App() {
               onPageLayoutChange={handlePageLayoutChange}
               isSidebarOpen={isSidebarOpen}
               onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
+              keybinds={keybinds}
               onBackToDashboard={handleBackToDashboard}
               onOpenSettings={() => setIsSettingsOpen(true)}
               onClearCanvas={() => canvasRef.current?.clear()}
@@ -700,6 +763,7 @@ function App() {
               setColor={setColor}
               strokeWidth={strokeWidth}
               setStrokeWidth={setStrokeWidth}
+              keybinds={keybinds}
               onUndo={() => canvasRef.current?.undo()}
               onRedo={() => canvasRef.current?.redo()}
               onClear={() => canvasRef.current?.clear()}
@@ -739,6 +803,7 @@ function App() {
               holdToSnap={holdToSnap}
               palmRejection={palmRejection}
               allowTouchDraw={allowTouchDraw}
+              keybinds={keybinds}
               theme={effectiveTheme}
               mode={boardMode}
               paperStyle={paperStyle}
@@ -774,6 +839,8 @@ function App() {
         onPalmRejectionChange={handlePalmRejectionChange}
         allowTouchDraw={allowTouchDraw}
         onAllowTouchDrawChange={handleAllowTouchDrawChange}
+        keybinds={keybinds}
+        onKeybindsChange={handleKeybindsChange}
       />
     </div>
   );

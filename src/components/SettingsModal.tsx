@@ -18,6 +18,16 @@ import {
 import { ThemeMode, useTheme } from "../hooks/useTheme";
 import { PaperStyle, BoardMode, isDesktopApp, getLocalBoards } from "../lib/storage";
 import { applyWindowDecorations, WindowDecorationsMode } from "../lib/window";
+import {
+  DEFAULT_KEYBINDS,
+  KEYBOARD_ACTION_META,
+  KeyboardActionId,
+  KeybindConfig,
+  STYLUS_ACTION_OPTIONS,
+  StylusButtonAction,
+  formatBindingDisplay,
+  formatKeyboardEventToBinding,
+} from "../lib/keybinds";
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -36,6 +46,8 @@ interface SettingsModalProps {
   onPalmRejectionChange: (enabled: boolean) => void;
   allowTouchDraw: boolean;
   onAllowTouchDrawChange: (enabled: boolean) => void;
+  keybinds: KeybindConfig;
+  onKeybindsChange: (next: KeybindConfig) => void;
 }
 
 type CategoryId = "appearance" | "canvas" | "ink" | "shortcuts" | "storage" | "ai";
@@ -73,9 +85,9 @@ const CATEGORIES: CategoryDef[] = [
   {
     id: "shortcuts",
     group: "PEN & INPUT",
-    label: "Shortcuts",
+    label: "Keybinds & Stylus",
     icon: <Keyboard size={15} />,
-    keywords: "hotkeys keyboard pen select eraser undo redo paste pan zoom brush size",
+    keywords: "hotkeys keyboard keybinds rebind stylus barrel button eraser pan pen select undo redo paste zoom brush size",
   },
   {
     id: "storage",
@@ -103,19 +115,13 @@ const REGULARIZATION_ZONES = [
   { label: "Exact", value: 100, min: 86, max: 100 },
 ];
 
-const SHORTCUTS: { action: string; keys: string }[] = [
-  { action: "Pen Tool", keys: "P" },
-  { action: "Select Tool", keys: "V" },
-  { action: "Eraser Tool", keys: "E" },
-  { action: "Brush Size", keys: "[ / ]  or  Alt + Shift + Wheel" },
-  { action: "Pan Canvas", keys: "Space + Drag  or  Middle Drag" },
-  { action: "Focal Zoom", keys: "Ctrl / Alt + Wheel" },
-  { action: "Scroll Horizontally", keys: "Shift + Wheel" },
-  { action: "Undo / Redo", keys: "Ctrl + Z  /  Ctrl + Shift + Z" },
-  { action: "Paste Image", keys: "Ctrl + V" },
-  { action: "Delete Selection", keys: "Del / Backspace" },
-  { action: "Touch Pan / Pinch Zoom", keys: "1-Finger Drag  /  2-Finger Pinch" },
-  { action: "Stylus Tail Eraser", keys: "Flip Stylus Eraser End" },
+const NAVIGATION_HINTS: { action: string; gesture: string }[] = [
+  { action: "Pan Canvas", gesture: "Space + Drag  or  Middle Drag" },
+  { action: "Focal Zoom", gesture: "Ctrl / Alt + Wheel" },
+  { action: "Scroll Horizontally", gesture: "Shift + Wheel" },
+  { action: "Brush Size (Wheel)", gesture: "Alt + Shift + Wheel" },
+  { action: "Paste Image", gesture: "Ctrl + V" },
+  { action: "Touch Navigation", gesture: "1-Finger Drag  /  2-Finger Pinch" },
 ];
 
 function formatBytes(bytes: number): string {
@@ -141,10 +147,16 @@ export default function SettingsModal({
   onPalmRejectionChange,
   allowTouchDraw,
   onAllowTouchDrawChange,
+  keybinds,
+  onKeybindsChange,
 }: SettingsModalProps) {
   const { mode, setMode } = useTheme();
   const [activeCategory, setActiveCategory] = useState<CategoryId>("appearance");
   const [searchQuery, setSearchQuery] = useState("");
+  const [recordingAction, setRecordingAction] = useState<KeyboardActionId | null>(null);
+  const [stylusTestText, setStylusTestText] = useState<string>(
+    "Tap with stylus buttons here to see which slot fires",
+  );
   const [uiScale, setUiScale] = useState<number>(() => {
     const saved = localStorage.getItem("wb_ui_scale");
     return saved ? Number(saved) : 100;
@@ -175,13 +187,35 @@ export default function SettingsModal({
   }, [isOpen]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setRecordingAction(null);
+      return;
+    }
     const onKey = (e: KeyboardEvent) => {
+      if (recordingAction) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.key === "Escape") {
+          setRecordingAction(null);
+          return;
+        }
+        const combo = formatKeyboardEventToBinding(e);
+        if (!combo) return;
+        onKeybindsChange({
+          ...keybinds,
+          keyboard: {
+            ...keybinds.keyboard,
+            [recordingAction]: combo,
+          },
+        });
+        setRecordingAction(null);
+        return;
+      }
       if (e.key === "Escape") onClose();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [isOpen, onClose]);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [isOpen, onClose, recordingAction, keybinds, onKeybindsChange]);
 
   const filteredCategories = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -272,7 +306,7 @@ export default function SettingsModal({
           </div>
 
           {/* Grouped Category Navigation */}
-          <nav className="flex-1 overflow-y-auto p-2.5 space-y-4">
+          <nav className="flex-1 overflow-y-auto touch-pan-y p-2.5 space-y-4">
             {GROUP_ORDER.map((groupName) => {
               const items = filteredCategories.filter((c) => c.group === groupName);
               if (items.length === 0) return null;
@@ -348,7 +382,7 @@ export default function SettingsModal({
           </div>
 
           {/* Scrollable Settings Body */}
-          <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
+          <div className="flex-1 overflow-y-auto touch-pan-y px-5 py-4 space-y-5">
             {activeCategory === "appearance" && (
               <>
                 {/* Theme */}
@@ -842,38 +876,210 @@ export default function SettingsModal({
             )}
 
             {activeCategory === "shortcuts" && (
-              <section className="space-y-2">
-                <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-                  Keyboard and pointer bindings active on the canvas.
-                </p>
-                <div
-                  className="rounded-lg border divide-y overflow-hidden"
-                  style={{
-                    backgroundColor: "var(--bg-app)",
-                    borderColor: "var(--border-subtle)",
-                  }}
-                >
-                  {SHORTCUTS.map((s) => (
-                    <div
-                      key={s.action}
-                      className="flex items-center justify-between px-3.5 py-2 text-xs"
-                      style={{ borderColor: "var(--border-subtle)" }}
-                    >
-                      <span>{s.action}</span>
-                      <kbd
-                        className="font-mono text-[11px] px-2 py-0.5 rounded border"
-                        style={{
-                          backgroundColor: "var(--bg-panel)",
-                          borderColor: "var(--border-color)",
-                          color: "var(--text-secondary)",
-                        }}
-                      >
-                        {s.keys}
-                      </kbd>
-                    </div>
-                  ))}
+              <>
+                {/* Top Action Bar */}
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                    Configure stylus barrel buttons and custom keyboard shortcuts.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRecordingAction(null);
+                      onKeybindsChange({
+                        ...DEFAULT_KEYBINDS,
+                        keyboard: { ...DEFAULT_KEYBINDS.keyboard },
+                      });
+                    }}
+                    className="px-2.5 h-7 rounded-lg border text-[11px] font-medium flex-shrink-0 transition-colors hover:opacity-80"
+                    style={{
+                      backgroundColor: "var(--bg-app)",
+                      borderColor: "var(--border-color)",
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    Reset Defaults
+                  </button>
                 </div>
-              </section>
+
+                {/* Stylus Barrel & Tail Button Bindings */}
+                <section className="space-y-2">
+                  <h3 className="text-xs font-semibold">Stylus Buttons</h3>
+                  <div
+                    className="rounded-lg border divide-y overflow-hidden"
+                    style={{
+                      backgroundColor: "var(--bg-app)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    {(
+                      [
+                        {
+                          key: "stylusButton1" as const,
+                          label: "Barrel Button 1 (Secondary)",
+                          sub: "Pointer button 2 / right-click barrel switch",
+                        },
+                        {
+                          key: "stylusButton2" as const,
+                          label: "Barrel Button 2 (Middle)",
+                          sub: "Pointer button 1 / middle-click barrel switch",
+                        },
+                        {
+                          key: "stylusTailEraser" as const,
+                          label: "Tail Eraser End",
+                          sub: "Inverted pen eraser tip (button 5 / mask 32)",
+                        },
+                      ] as const
+                    ).map((slot) => (
+                      <div
+                        key={slot.key}
+                        className="flex items-center justify-between gap-3 px-3.5 py-2.5"
+                        style={{ borderColor: "var(--border-subtle)" }}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium">{slot.label}</div>
+                          <div className="text-[10px]" style={{ color: "var(--text-muted)" }}>
+                            {slot.sub}
+                          </div>
+                        </div>
+                        <select
+                          value={keybinds[slot.key]}
+                          onChange={(e) =>
+                            onKeybindsChange({
+                              ...keybinds,
+                              [slot.key]: e.target.value as StylusButtonAction,
+                            })
+                          }
+                          className="h-7 px-2 rounded-md border text-[11px] outline-none flex-shrink-0"
+                          style={{
+                            backgroundColor: "var(--bg-panel)",
+                            borderColor: "var(--border-color)",
+                            color: "var(--text-primary)",
+                          }}
+                        >
+                          {STYLUS_ACTION_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Interactive Stylus Diagnostic Pad */}
+                  <div
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      const slot =
+                        e.button === 5 || (e.buttons & 32) !== 0
+                          ? "Tail Eraser End"
+                          : e.button === 2 || (e.buttons & 2) !== 0
+                            ? "Barrel Button 1 (Secondary)"
+                            : e.button === 1 || (e.buttons & 4) !== 0
+                              ? "Barrel Button 2 (Middle)"
+                              : "Primary Tip";
+                      setStylusTestText(
+                        `Detected: ${slot} (type=${e.pointerType}, button=${e.button}, buttons=${e.buttons})`,
+                      );
+                    }}
+                    onContextMenu={(e) => e.preventDefault()}
+                    className="px-3.5 py-2.5 rounded-lg border border-dashed text-[11px] font-mono text-center select-none"
+                    style={{
+                      backgroundColor: "var(--bg-panel)",
+                      borderColor: "var(--border-color)",
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    {stylusTestText}
+                  </div>
+                </section>
+
+                {/* Customizable Keyboard Shortcuts */}
+                <section
+                  className="space-y-2 pt-4 border-t"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-semibold">Keyboard Shortcuts</h3>
+                    <span className="text-[10px]" style={{ color: "var(--text-muted)" }}>
+                      Click any shortcut to rebind
+                    </span>
+                  </div>
+                  <div
+                    className="rounded-lg border divide-y overflow-hidden"
+                    style={{
+                      backgroundColor: "var(--bg-app)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    {KEYBOARD_ACTION_META.map((item) => {
+                      const isRec = recordingAction === item.id;
+                      return (
+                        <div
+                          key={item.id}
+                          className="flex items-center justify-between px-3.5 py-2 text-xs"
+                          style={{ borderColor: "var(--border-subtle)" }}
+                        >
+                          <span>{item.label}</span>
+                          <button
+                            type="button"
+                            data-keybind-recording={isRec ? "true" : undefined}
+                            onClick={() => setRecordingAction(isRec ? null : item.id)}
+                            className="font-mono text-[11px] px-2.5 py-0.5 rounded border transition-colors cursor-pointer"
+                            style={{
+                              backgroundColor: isRec ? "var(--btn-primary-bg)" : "var(--bg-panel)",
+                              borderColor: isRec
+                                ? "var(--text-primary)"
+                                : "var(--border-color)",
+                              color: isRec ? "var(--btn-primary-text)" : "var(--text-primary)",
+                            }}
+                          >
+                            {isRec
+                              ? "Press keys... (Esc)"
+                              : formatBindingDisplay(keybinds.keyboard[item.id])}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                {/* Fixed Navigation Reference */}
+                <section
+                  className="space-y-2 pt-4 border-t"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  <h3 className="text-xs font-semibold">Navigation Gestures</h3>
+                  <div
+                    className="rounded-lg border divide-y overflow-hidden"
+                    style={{
+                      backgroundColor: "var(--bg-app)",
+                      borderColor: "var(--border-subtle)",
+                    }}
+                  >
+                    {NAVIGATION_HINTS.map((h) => (
+                      <div
+                        key={h.action}
+                        className="flex items-center justify-between px-3.5 py-2 text-xs"
+                        style={{ borderColor: "var(--border-subtle)" }}
+                      >
+                        <span style={{ color: "var(--text-secondary)" }}>{h.action}</span>
+                        <kbd
+                          className="font-mono text-[11px] px-2 py-0.5 rounded border"
+                          style={{
+                            backgroundColor: "var(--bg-panel)",
+                            borderColor: "var(--border-color)",
+                            color: "var(--text-muted)",
+                          }}
+                        >
+                          {h.gesture}
+                        </kbd>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              </>
             )}
 
             {activeCategory === "storage" && (

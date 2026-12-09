@@ -312,7 +312,7 @@ export default function Dashboard({
 
   return (
     <div
-      className="h-full overflow-y-auto bg-[var(--bg-app)] text-[var(--text-primary)] flex flex-col select-none"
+      className="h-full overflow-y-auto touch-pan-y bg-[var(--bg-app)] text-[var(--text-primary)] flex flex-col select-none"
       onClick={() => {
         if (confirmDeleteId) setConfirmDeleteId(null);
       }}

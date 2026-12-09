@@ -8,6 +8,12 @@ import {
   transformSnappedShape,
   ShapeMatch,
 } from "../lib/shapeRecognition";
+import {
+  DEFAULT_KEYBINDS,
+  KeybindConfig,
+  StylusButtonAction,
+  matchesKeybind,
+} from "../lib/keybinds";
 
 function getDpr(): number {
   return Math.max(window.devicePixelRatio || 1, 2);
@@ -68,6 +74,7 @@ interface CanvasProps {
   holdToSnap?: boolean;
   palmRejection?: boolean;
   allowTouchDraw?: boolean;
+  keybinds?: KeybindConfig;
   theme: EffectiveTheme;
   mode: BoardMode;
   paperStyle: PaperStyle;
@@ -328,6 +335,7 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       holdToSnap = true,
       palmRejection = true,
       allowTouchDraw = false,
+      keybinds = DEFAULT_KEYBINDS,
       theme,
       mode,
       paperStyle,
@@ -397,6 +405,7 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
     const holdToSnapRef = useRef(holdToSnap);
     const palmRejectionRef = useRef(palmRejection);
     const allowTouchDrawRef = useRef(allowTouchDraw);
+    const keybindsRef = useRef(keybinds);
     const themeRef = useRef(theme);
     const modeRef = useRef(mode);
     const paperRef = useRef(paperStyle);
@@ -428,7 +437,7 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
     // Stylus/touch separation & industry-standard palm rejection refs
     const activePointerIdRef = useRef<number | null>(null);
     const activePointerTypeRef = useRef<string | null>(null);
-    const tempPenEraserRef = useRef<boolean>(false);
+    const tempPenActionRef = useRef<StylusButtonAction | null>(null);
     const isPenDownRef = useRef<boolean>(false);
     const isPenHoveringRef = useRef<boolean>(false);
     const lastPenTimeRef = useRef<number>(0);
@@ -440,6 +449,23 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       lastY: number;
       lastDist: number;
     } | null>(null);
+
+    // Dynamic brush-size dot/ring cursor overlay
+    const cursorDotRef = useRef<HTMLDivElement>(null);
+    const cursorInnerDotRef = useRef<HTMLDivElement>(null);
+    const cursorStateRef = useRef<{
+      x: number;
+      y: number;
+      visible: boolean;
+      pointerType: string;
+      hoverAction: StylusButtonAction | null;
+    }>({
+      x: 0,
+      y: 0,
+      visible: false,
+      pointerType: "mouse",
+      hoverAction: null,
+    });
 
     // Performance Caching: Precomputed Path2D and Bounding Boxes
     const strokePathCache = useRef<Map<string, Path2D>>(new Map());
@@ -456,6 +482,7 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
     useEffect(() => { holdToSnapRef.current = holdToSnap; }, [holdToSnap]);
     useEffect(() => { palmRejectionRef.current = palmRejection; }, [palmRejection]);
     useEffect(() => { allowTouchDrawRef.current = allowTouchDraw; }, [allowTouchDraw]);
+    useEffect(() => { keybindsRef.current = keybinds; }, [keybinds]);
     useEffect(() => { onToolChangeRef.current = onToolChange; }, [onToolChange]);
     useEffect(() => { onBrushSizeChangeRef.current = onBrushSizeChange; }, [onBrushSizeChange]);
     useEffect(() => { onCurrentPageChangeRef.current = onCurrentPageChange; }, [onCurrentPageChange]);
@@ -534,9 +561,8 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
     }, [mode, paperStyle, pageCount, pageLayout, pageBackgrounds]);
 
     useEffect(() => {
-      if (!drawRef.current || spaceDown.current) return;
-      drawRef.current.style.cursor = tool === "select" ? "default" : "crosshair";
-    }, [tool]);
+      updateBrushCursor();
+    }, [tool, strokeWidth, color, theme]);
 
     // -------------------------
     //  Page Geometry Calculations & Flexible Layouts
@@ -1261,14 +1287,29 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       drawStrokePath(ctx, path, points, strokeColor, size);
     }
 
+    function isDocumentPage(pageNum?: number): boolean {
+      return Boolean(modeRef.current === "notebook" && pageNum && bgsRef.current[pageNum]);
+    }
+
+    function resolveStrokeColor(
+      rawColor: string,
+      pageNum?: number,
+      overrideTheme?: EffectiveTheme,
+    ): string {
+      if (isDocumentPage(pageNum)) {
+        return rawColor;
+      }
+      return getAdaptiveStrokeColor(rawColor, overrideTheme ?? themeRef.current);
+    }
+
     function drawCommittedStroke(
       ctx: CanvasRenderingContext2D,
       stroke: StrokeData,
       theme: EffectiveTheme = themeRef.current,
     ) {
-      const color = getAdaptiveStrokeColor(stroke.color, theme);
+      const resolvedColor = resolveStrokeColor(stroke.color, stroke.page, theme);
       const path = getOrCreateStrokePath(stroke);
-      drawStrokePath(ctx, path, stroke.points, color, stroke.size);
+      drawStrokePath(ctx, path, stroke.points, resolvedColor, stroke.size);
     }
 
     // -------------------------
@@ -1888,7 +1929,10 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
         }
       }
 
-      const activeColor = getAdaptiveStrokeColor(colorRef.current, themeRef.current);
+      const activeColor = resolveStrokeColor(
+        colorRef.current,
+        modeRef.current === "notebook" ? activeStrokePage.current : undefined,
+      );
       renderStroke(ctx, currentPoints.current, activeColor, sizeRef.current);
 
       ctx.restore();
@@ -2378,13 +2422,134 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       return performance.now() - lastPenTimeRef.current < PALM_COOLDOWN_MS;
     }
 
+    function syncNativeCursor(effectiveAction: StylusButtonAction | null = tempPenActionRef.current) {
+      if (!drawRef.current) return;
+      if (isPanning.current || effectiveAction === "pan") {
+        drawRef.current.style.cursor = "grabbing";
+        return;
+      }
+      if (spaceDown.current) {
+        drawRef.current.style.cursor = "grab";
+        return;
+      }
+      if ((toolRef.current === "select" || effectiveAction === "select") && effectiveAction !== "eraser") {
+        drawRef.current.style.cursor = "default";
+        return;
+      }
+      drawRef.current.style.cursor = "none";
+    }
+
+    function updateBrushCursor(
+      clientX?: number,
+      clientY?: number,
+      pointerType?: string,
+      hoverAction?: StylusButtonAction | null,
+    ) {
+      const st = cursorStateRef.current;
+      if (clientX !== undefined && clientY !== undefined) {
+        const rect = getRect();
+        st.x = clientX - rect.left;
+        st.y = clientY - rect.top;
+        st.visible = true;
+      }
+      if (pointerType !== undefined) {
+        st.pointerType = pointerType;
+      }
+      if (hoverAction !== undefined) {
+        st.hoverAction = hoverAction;
+      }
+
+      const effectiveAction = tempPenActionRef.current ?? st.hoverAction;
+      syncNativeCursor(effectiveAction);
+
+      const dotEl = cursorDotRef.current;
+      const innerEl = cursorInnerDotRef.current;
+      if (!dotEl) return;
+
+      const isEraserMode = toolRef.current === "eraser" || effectiveAction === "eraser";
+      const isSelectOnly =
+        (toolRef.current === "select" || effectiveAction === "select") && !isEraserMode;
+
+      if (
+        !st.visible ||
+        st.pointerType === "touch" ||
+        isPanning.current ||
+        spaceDown.current ||
+        effectiveAction === "pan" ||
+        isSelectOnly
+      ) {
+        dotEl.style.opacity = "0";
+        return;
+      }
+
+      let diameter = 24;
+      if (isEraserMode) {
+        diameter = 24;
+        dotEl.style.border = "1.5px solid rgba(24, 24, 27, 0.85)";
+        dotEl.style.backgroundColor = "rgba(255, 255, 255, 0.14)";
+        dotEl.style.boxShadow = "0 0 0 1px rgba(255, 255, 255, 0.82)";
+        if (innerEl) {
+          innerEl.style.width = "2.5px";
+          innerEl.style.height = "2.5px";
+          innerEl.style.backgroundColor = "rgba(24, 24, 27, 0.9)";
+          innerEl.style.opacity = "1";
+        }
+      } else {
+        diameter = Math.max(4, Math.min(180, sizeRef.current * cam.current.zoom));
+        let pageNum: number | undefined;
+        if (modeRef.current === "notebook") {
+          const world = screenToWorld(st.x, st.y);
+          pageNum = getPageForWorldPoint(world.x, world.y) ?? undefined;
+        }
+        const inkColor = resolveStrokeColor(colorRef.current, pageNum);
+
+        if (diameter <= 11) {
+          dotEl.style.border = "none";
+          dotEl.style.backgroundColor = inkColor;
+          dotEl.style.boxShadow =
+            "0 0 0 1px rgba(255, 255, 255, 0.85), 0 0 0 2px rgba(0, 0, 0, 0.32)";
+          if (innerEl) {
+            innerEl.style.opacity = "0";
+          }
+        } else {
+          dotEl.style.border = `1.5px solid ${inkColor}`;
+          dotEl.style.backgroundColor = "transparent";
+          dotEl.style.boxShadow = "0 0 0 1px rgba(255, 255, 255, 0.78)";
+          if (innerEl) {
+            innerEl.style.width = "3px";
+            innerEl.style.height = "3px";
+            innerEl.style.backgroundColor = inkColor;
+            innerEl.style.opacity = "1";
+          }
+        }
+      }
+
+      dotEl.style.width = `${diameter}px`;
+      dotEl.style.height = `${diameter}px`;
+      dotEl.style.transform = `translate3d(${st.x - diameter / 2}px, ${st.y - diameter / 2}px, 0)`;
+      dotEl.style.opacity = "1";
+    }
+
+    function resolvePenButtonAction(e: React.PointerEvent): StylusButtonAction | null {
+      if (e.button === 5 || (e.buttons & 32) !== 0) {
+        return keybindsRef.current.stylusTailEraser;
+      }
+      if (e.button === 2 || (e.buttons & 2) !== 0) {
+        return keybindsRef.current.stylusButton1;
+      }
+      if (e.button === 1 || (e.buttons & 4) !== 0) {
+        return keybindsRef.current.stylusButton2;
+      }
+      return null;
+    }
+
     function resetActiveToolState() {
       isDrawing.current = false;
       isPanning.current = false;
       isDragging.current = false;
       isResizing.current = false;
       isRubberBand.current = false;
-      tempPenEraserRef.current = false;
+      tempPenActionRef.current = null;
       activePointerIdRef.current = null;
       activePointerTypeRef.current = null;
       cancelHoldTimer();
@@ -2399,6 +2564,7 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       currentPoints.current = [];
       clearOverlay();
       if (selection.current.size > 0) drawSelectionOverlay();
+      updateBrushCursor();
     }
 
     function abortActiveTouchInteractions(markAsRejected: boolean) {
@@ -2486,7 +2652,10 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
         if (palmRejectionRef.current) {
           abortActiveTouchInteractions(true);
         }
+        updateBrushCursor(e.clientX, e.clientY, e.pointerType, resolvePenButtonAction(e));
+        return;
       }
+      updateBrushCursor(e.clientX, e.clientY, e.pointerType, null);
     }
 
     function handlePointerLeave(e: React.PointerEvent) {
@@ -2495,6 +2664,9 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
         isPenDownRef.current = false;
         lastPenTimeRef.current = performance.now();
       }
+      cursorStateRef.current.visible = false;
+      cursorStateRef.current.hoverAction = null;
+      updateBrushCursor();
     }
 
     // -------------------------
@@ -2502,7 +2674,12 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
     // -------------------------
 
     function handlePointerDown(e: React.PointerEvent) {
-      // 1. Stylus / Active Pen: prioritize immediately and reject any active resting palm
+      const rect = getRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      const world = screenToWorld(sx, sy);
+
+      // 1. Stylus / Active Pen: prioritize immediately, resolve barrel buttons, and reject resting palm
       if (e.pointerType === "pen") {
         isPenDownRef.current = true;
         isPenHoveringRef.current = true;
@@ -2511,17 +2688,49 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
           abortActiveTouchInteractions(true);
         }
 
-        // Support stylus hardware tail/barrel eraser end seamlessly
-        const isTailEraser = e.button === 5 || (e.buttons & 32) !== 0;
-        if (isTailEraser) {
-          activePointerIdRef.current = e.pointerId;
-          activePointerTypeRef.current = "pen";
-          tempPenEraserRef.current = true;
-          isDrawing.current = true;
-          safeSetPointerCapture(e.target, e.pointerId);
-          eraseAt(e.clientX, e.clientY);
-          return;
+        const btnAction = resolvePenButtonAction(e);
+        if (btnAction !== null) {
+          if (btnAction === "none") {
+            updateBrushCursor(e.clientX, e.clientY, "pen", btnAction);
+            return;
+          }
+          if (btnAction === "undo") {
+            performUndo();
+            updateBrushCursor(e.clientX, e.clientY, "pen", null);
+            return;
+          }
+          if (btnAction === "toggle_eraser") {
+            onToolChangeRef.current?.(toolRef.current === "eraser" ? "pen" : "eraser");
+            updateBrushCursor(e.clientX, e.clientY, "pen", null);
+            return;
+          }
+          if (btnAction === "eraser") {
+            activePointerIdRef.current = e.pointerId;
+            activePointerTypeRef.current = "pen";
+            tempPenActionRef.current = "eraser";
+            isDrawing.current = true;
+            safeSetPointerCapture(e.target, e.pointerId);
+            updateBrushCursor(e.clientX, e.clientY, "pen", "eraser");
+            eraseAt(e.clientX, e.clientY);
+            return;
+          }
+          if (btnAction === "pan") {
+            activePointerIdRef.current = e.pointerId;
+            activePointerTypeRef.current = "pen";
+            tempPenActionRef.current = "pan";
+            isPanning.current = true;
+            panStart.current = { x: e.clientX - cam.current.x, y: e.clientY - cam.current.y };
+            safeSetPointerCapture(e.target, e.pointerId);
+            updateBrushCursor(e.clientX, e.clientY, "pen", "pan");
+            return;
+          }
+          if (btnAction === "select") {
+            tempPenActionRef.current = "select";
+          }
+        } else {
+          tempPenActionRef.current = null;
         }
+        updateBrushCursor(e.clientX, e.clientY, "pen", tempPenActionRef.current);
       } else if (e.pointerType === "touch") {
         // 2. Touch Input: enforce palm rejection + separate touch navigation from drawing
         if (isPenProximityLocked() || isPalmContact(e, false)) {
@@ -2535,6 +2744,7 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
         if (!allowTouchDrawRef.current) {
           // Industry standard: finger touch navigates (1-finger pan, 2-finger pinch zoom) and never draws
           syncTouchGestureFromPointers();
+          updateBrushCursor(e.clientX, e.clientY, "touch", null);
           return;
         }
 
@@ -2544,6 +2754,7 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
             resetActiveToolState();
           }
           syncTouchGestureFromPointers();
+          updateBrushCursor(e.clientX, e.clientY, "touch", null);
           return;
         }
       } else {
@@ -2551,12 +2762,9 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
         if (activePointerIdRef.current !== null && activePointerIdRef.current !== e.pointerId) {
           return;
         }
+        tempPenActionRef.current = null;
+        updateBrushCursor(e.clientX, e.clientY, e.pointerType, null);
       }
-
-      const rect = getRect();
-      const sx = e.clientX - rect.left;
-      const sy = e.clientY - rect.top;
-      const world = screenToWorld(sx, sy);
 
       // Middle click or space+click = Pan
       if (e.button === 1 || (e.button === 0 && spaceDown.current)) {
@@ -2565,13 +2773,13 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
         isPanning.current = true;
         panStart.current = { x: e.clientX - cam.current.x, y: e.clientY - cam.current.y };
         safeSetPointerCapture(e.target, e.pointerId);
-        if (drawRef.current) drawRef.current.style.cursor = "grabbing";
+        updateBrushCursor(e.clientX, e.clientY, e.pointerType);
         return;
       }
-      if (e.button !== 0) return;
+      if (e.button !== 0 && tempPenActionRef.current !== "select") return;
 
-      // Select tool
-      if (toolRef.current === "select") {
+      // Select tool (or stylus button bound to Hold Select)
+      if (toolRef.current === "select" || tempPenActionRef.current === "select") {
         activePointerIdRef.current = e.pointerId;
         activePointerTypeRef.current = e.pointerType;
         safeSetPointerCapture(e.target, e.pointerId);
@@ -2647,7 +2855,6 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
         holdAnchorScreenRef.current = { x: e.clientX, y: e.clientY };
         activePointerIdRef.current = e.pointerId;
         activePointerTypeRef.current = e.pointerType;
-        tempPenEraserRef.current = false;
         isDrawing.current = true;
         safeSetPointerCapture(e.target, e.pointerId);
         initStabilizer(px, py, e.timeStamp || performance.now());
@@ -2676,10 +2883,11 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
         ) {
           abortActiveTouchInteractions(true);
         }
+        updateBrushCursor(e.clientX, e.clientY, "pen", resolvePenButtonAction(e));
         if (activePointerIdRef.current !== e.pointerId) {
           return;
         }
-        if (tempPenEraserRef.current && isDrawing.current) {
+        if (tempPenActionRef.current === "eraser" && isDrawing.current) {
           eraseAt(e.clientX, e.clientY);
           return;
         }
@@ -2712,6 +2920,7 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
           return;
         }
       } else {
+        updateBrushCursor(e.clientX, e.clientY, e.pointerType, null);
         if (activePointerIdRef.current !== e.pointerId) {
           return;
         }
@@ -2888,23 +3097,31 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       const clearActivePointer = () => {
         activePointerIdRef.current = null;
         activePointerTypeRef.current = null;
-        tempPenEraserRef.current = false;
+        tempPenActionRef.current = null;
       };
 
-      if (tempPenEraserRef.current) {
+      if (tempPenActionRef.current === "eraser") {
         isDrawing.current = false;
         clearActivePointer();
         clearOverlay();
+        updateBrushCursor(
+          e.clientX,
+          e.clientY,
+          e.pointerType,
+          e.pointerType === "pen" ? resolvePenButtonAction(e) : null,
+        );
         return;
       }
 
       if (isPanning.current) {
         isPanning.current = false;
         clearActivePointer();
-        if (drawRef.current) {
-          drawRef.current.style.cursor =
-            toolRef.current === "select" ? "default" : "crosshair";
-        }
+        updateBrushCursor(
+          e.clientX,
+          e.clientY,
+          e.pointerType,
+          e.pointerType === "pen" ? resolvePenButtonAction(e) : null,
+        );
         return;
       }
 
@@ -3339,39 +3556,59 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       }
 
       function onKeyDown(e: KeyboardEvent) {
+        const target = e.target as HTMLElement | null;
+        if (
+          target &&
+          (target.tagName === "INPUT" ||
+            target.tagName === "TEXTAREA" ||
+            target.tagName === "SELECT" ||
+            target.isContentEditable ||
+            target.getAttribute("data-keybind-recording") === "true")
+        ) {
+          return;
+        }
+        if (document.querySelector('[data-keybind-recording="true"]')) return;
+
         if (e.code === "Space" && !e.repeat) {
           e.preventDefault();
           spaceDown.current = true;
-          if (drawRef.current) drawRef.current.style.cursor = "grab";
+          updateBrushCursor();
+          return;
         }
 
-        // Ctrl+Z / Ctrl+Shift+Z
-        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        const kb = keybindsRef.current.keyboard;
+        const hasCustomBackspace = Object.values(kb).some(
+          (val) => val.toLowerCase() === "backspace",
+        );
+
+        // Undo / Redo (customizable)
+        if (matchesKeybind(e, kb.redo)) {
           e.preventDefault();
-          if (e.shiftKey) {
-            performRedo();
-          } else {
-            performUndo();
-          }
+          performRedo();
+          return;
+        }
+        if (matchesKeybind(e, kb.undo)) {
+          e.preventDefault();
+          performUndo();
+          return;
         }
 
-        // Bracket keys [ and ] for brush size (Photoshop style)
-        if (e.key === "[") {
+        // Brush size step (customizable)
+        if (matchesKeybind(e, kb.brushDecrease)) {
           e.preventDefault();
           const newSize = Math.max(1, sizeRef.current - 2);
           onBrushSizeChangeRef.current?.(newSize);
-        } else if (e.key === "]") {
+          return;
+        }
+        if (matchesKeybind(e, kb.brushIncrease)) {
           e.preventDefault();
           const newSize = Math.min(64, sizeRef.current + 2);
           onBrushSizeChangeRef.current?.(newSize);
+          return;
         }
 
         // Native & Web Clipboard paste (Ctrl+V / Cmd+V)
         if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "v" || e.code === "KeyV")) {
-          const target = e.target as HTMLElement;
-          if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) {
-            return;
-          }
           e.preventDefault();
 
           // 1. Try native desktop clipboard first (wl-paste / xclip via Tauri)
@@ -3401,13 +3638,15 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
               }
             })
             .catch(() => {});
+          return;
         }
 
-        // Delete selection
+        // Delete selection (customizable)
         if (
-          (e.key === "Delete" || e.key === "Backspace") &&
+          matchesKeybind(e, kb.deleteSelection, !hasCustomBackspace) &&
           selection.current.size > 0
         ) {
+          e.preventDefault();
           const delStrokes = strokes.current.filter((s) => selection.current.has(s.id));
           const delImages = images.current.filter((i) => selection.current.has(i.id));
 
@@ -3424,25 +3663,30 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
           clearOverlay();
           redrawMain();
           persistLocalData();
+          return;
         }
 
-        // Tools shortcuts
-        if (!e.ctrlKey && !e.metaKey && !e.altKey) {
-          const target = e.target as HTMLElement;
-          if (target.tagName === "INPUT" || target.tagName === "TEXTAREA") return;
-          if (e.key === "p") onToolChangeRef.current?.("pen");
-          if (e.key === "v") onToolChangeRef.current?.("select");
-          if (e.key === "e") onToolChangeRef.current?.("eraser");
+        // Tool shortcuts (customizable)
+        if (matchesKeybind(e, kb.penTool)) {
+          e.preventDefault();
+          onToolChangeRef.current?.("pen");
+          return;
+        }
+        if (matchesKeybind(e, kb.selectTool)) {
+          e.preventDefault();
+          onToolChangeRef.current?.("select");
+          return;
+        }
+        if (matchesKeybind(e, kb.eraserTool)) {
+          e.preventDefault();
+          onToolChangeRef.current?.("eraser");
         }
       }
 
       function onKeyUp(e: KeyboardEvent) {
         if (e.code === "Space") {
           spaceDown.current = false;
-          if (drawRef.current) {
-            drawRef.current.style.cursor =
-              toolRef.current === "select" ? "default" : "crosshair";
-          }
+          updateBrushCursor();
         }
       }
 
@@ -3491,6 +3735,7 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
           };
           clampCamera();
           scheduleCameraRedraw();
+          updateBrushCursor();
           return;
         }
 
@@ -3512,8 +3757,18 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
         scheduleCameraRedraw();
       }
 
+      function onTouchPrevent(e: TouchEvent) {
+        e.preventDefault();
+      }
+
       el.addEventListener("wheel", onWheel, { passive: false });
-      return () => el.removeEventListener("wheel", onWheel);
+      el.addEventListener("touchstart", onTouchPrevent, { passive: false });
+      el.addEventListener("touchmove", onTouchPrevent, { passive: false });
+      return () => {
+        el.removeEventListener("wheel", onWheel);
+        el.removeEventListener("touchstart", onTouchPrevent);
+        el.removeEventListener("touchmove", onTouchPrevent);
+      };
     }, []);
 
     // -------------------------
@@ -3561,6 +3816,18 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
           onPointerCancel={handlePointerCancel}
           onContextMenu={(e) => e.preventDefault()}
         />
+        <div
+          ref={cursorDotRef}
+          aria-hidden="true"
+          className="pointer-events-none absolute top-0 left-0 rounded-full z-20 flex items-center justify-center"
+          style={{ opacity: 0, willChange: "transform, width, height, opacity" }}
+        >
+          <div
+            ref={cursorInnerDotRef}
+            className="rounded-full"
+            style={{ opacity: 0 }}
+          />
+        </div>
       </div>
     );
   },

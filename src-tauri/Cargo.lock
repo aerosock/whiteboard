@@ -4482,11 +4482,14 @@ name = "whiteboard"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "glib",
+ "gobject-sys",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-opener",
+ "webkit2gtk",
 ]
 
 [[package]]

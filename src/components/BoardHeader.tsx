@@ -11,6 +11,7 @@ import {
   Plus,
 } from "lucide-react";
 import { BoardMode, PaperStyle, PageLayout } from "../lib/storage";
+import { KeybindConfig, DEFAULT_KEYBINDS, formatBindingDisplay } from "../lib/keybinds";
 import AppMenu from "./AppMenu";
 
 interface BoardHeaderProps {
@@ -28,6 +29,7 @@ interface BoardHeaderProps {
   onPageLayoutChange: (layout: PageLayout) => void;
   isSidebarOpen: boolean;
   onToggleSidebar: () => void;
+  keybinds?: KeybindConfig;
   onBackToDashboard: () => void;
   onOpenSettings: () => void;
   onClearCanvas: () => void;
@@ -62,6 +64,7 @@ export default function BoardHeader({
   onPageLayoutChange,
   isSidebarOpen,
   onToggleSidebar,
+  keybinds = DEFAULT_KEYBINDS,
   onBackToDashboard,
   onOpenSettings,
   onClearCanvas,
@@ -132,7 +135,7 @@ export default function BoardHeader({
                 ? "bg-neutral-200 dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
                 : "text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800"
             }`}
-            title={isSidebarOpen ? "Hide Pages (Ctrl+\\)" : "Show Pages (Ctrl+\\)"}
+            title={`${isSidebarOpen ? "Hide Pages" : "Show Pages"} (${formatBindingDisplay(keybinds.keyboard.toggleSidebar)})`}
           >
             <PanelLeft size={15} />
           </button>
