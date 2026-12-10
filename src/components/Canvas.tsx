@@ -480,6 +480,9 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
     const activeStrokePage = useRef<number>(1);
     const boundsCache = useRef<{ minX: number; minY: number; maxX: number; maxY: number } | null>(null);
     const lastReportedPage = useRef<number>(1);
+    const lastContainerSizeRef = useRef<{ width: number; height: number } | null>(null);
+    const cameraInitializedBoardIdRef = useRef<string | undefined>(undefined);
+    const pendingNotebookCenterPageRef = useRef<number | null>(null);
 
     useEffect(() => { toolRef.current = tool; }, [tool]);
     useEffect(() => { colorRef.current = color; }, [color]);
@@ -678,9 +681,83 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       return null;
     }
 
+    function saveLastViewedPage(page: number) {
+      const id = boardIdRef.current;
+      if (!id || modeRef.current !== "notebook" || cameraInitializedBoardIdRef.current !== id) {
+        return;
+      }
+      const clamped = Math.max(1, Math.min(Math.max(1, countRef.current), page));
+      try {
+        localStorage.setItem(`wb_last_page_${id}`, String(clamped));
+      } catch {}
+    }
+
+    function inferPageFromSavedCam(
+      savedCam: { x: number; y: number; zoom: number },
+      w: number,
+      h: number,
+    ): number {
+      const total = Math.max(1, countRef.current);
+      const zoom = Math.max(0.1, Number(savedCam.zoom) || 1);
+      const worldX = (w / 2 - savedCam.x) / zoom;
+      const worldY = (h / 2 - savedCam.y) / zoom;
+
+      let closestPage = 1;
+      let minDist = Infinity;
+      for (let i = 1; i <= total; i++) {
+        const pRect = getPageRect(i);
+        const cx = pRect.x + pRect.w / 2;
+        const cy = pRect.y + pRect.h / 2;
+        const dist =
+          layoutRef.current === "single"
+            ? Math.abs(worldY - cy)
+            : (worldX - cx) * (worldX - cx) + (worldY - cy) * (worldY - cy);
+        if (dist < minDist) {
+          minDist = dist;
+          closestPage = i;
+        }
+      }
+      return Math.max(1, Math.min(total, closestPage));
+    }
+
+    function centerNotebookOnPage(
+      pageIndex: number,
+      viewportW?: number,
+      viewportH?: number,
+    ) {
+      const total = Math.max(1, countRef.current);
+      const targetPage = Math.max(1, Math.min(total, pageIndex));
+      const rect = getRect();
+      const w = viewportW ?? rect.width;
+      const h = viewportH ?? rect.height;
+
+      if (w <= 0 || h <= 0) {
+        pendingNotebookCenterPageRef.current = targetPage;
+        return;
+      }
+      pendingNotebookCenterPageRef.current = null;
+
+      const pRect = getPageRect(targetPage);
+      const horizPad = Math.min(100, Math.max(32, w * 0.1));
+      const fitZoom = Math.min(1.0, Math.max(0.35, (w - horizPad) / pRect.w));
+      const x = w / 2 - (pRect.x + pRect.w / 2) * fitZoom;
+      const y =
+        pRect.h * fitZoom <= h - 48
+          ? h / 2 - (pRect.y + pRect.h / 2) * fitZoom
+          : 28 - pRect.y * fitZoom;
+
+      cam.current = { x, y, zoom: fitZoom };
+      lastContainerSizeRef.current = { width: w, height: h };
+      clampCamera();
+      lastReportedPage.current = targetPage;
+      onCurrentPageChangeRef.current?.(targetPage);
+      redrawAll();
+    }
+
     function checkActivePage() {
       if (modeRef.current !== "notebook") return;
       const rect = getRect();
+      if (rect.width === 0 || rect.height === 0) return;
       const centerWorld = screenToWorld(rect.width / 2, rect.height / 2);
 
       let closestPage = 1;
@@ -702,6 +779,7 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       if (lastReportedPage.current !== closestPage) {
         lastReportedPage.current = closestPage;
         onCurrentPageChangeRef.current?.(closestPage);
+        saveLastViewedPage(closestPage);
       }
     }
 
@@ -924,32 +1002,70 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       }
     }, [boardId]);
 
-    // Initial Camera Load / Auto-center on Page 1
+    // Initial Camera Load / Auto-center last viewed page in Notebook mode
     useEffect(() => {
       if (!boardId) return;
+      cameraInitializedBoardIdRef.current = undefined;
+      pendingNotebookCenterPageRef.current = null;
+
+      const rect = containerRef.current?.getBoundingClientRect();
+      const hasValidSize = Boolean(rect && rect.width > 0 && rect.height > 0);
+      const w = rect && rect.width > 0 ? rect.width : window.innerWidth;
+      const h = rect && rect.height > 0 ? rect.height : window.innerHeight;
+
+      if (modeRef.current === "notebook") {
+        let targetPage = 1;
+        const savedLastPage = localStorage.getItem(`wb_last_page_${boardId}`);
+        const parsedLastPage = savedLastPage ? parseInt(savedLastPage, 10) : NaN;
+        if (Number.isFinite(parsedLastPage) && parsedLastPage >= 1) {
+          targetPage = parsedLastPage;
+        } else {
+          const savedCamRaw = localStorage.getItem(`wb_cam_${boardId}`);
+          if (savedCamRaw) {
+            try {
+              const parsedCam = JSON.parse(savedCamRaw);
+              if (
+                parsedCam &&
+                typeof parsedCam.x === "number" &&
+                typeof parsedCam.y === "number"
+              ) {
+                targetPage = inferPageFromSavedCam(parsedCam, w, h);
+              }
+            } catch {}
+          }
+        }
+
+        cameraInitializedBoardIdRef.current = boardId;
+        if (hasValidSize && rect) {
+          centerNotebookOnPage(targetPage, rect.width, rect.height);
+          saveLastViewedPage(targetPage);
+        } else {
+          pendingNotebookCenterPageRef.current = Math.max(
+            1,
+            Math.min(Math.max(1, countRef.current), targetPage),
+          );
+        }
+        return;
+      }
+
       const savedCam = localStorage.getItem(`wb_cam_${boardId}`);
       if (savedCam) {
         try {
           cam.current = JSON.parse(savedCam);
+          if (hasValidSize && rect) {
+            lastContainerSizeRef.current = { width: rect.width, height: rect.height };
+          }
+          cameraInitializedBoardIdRef.current = boardId;
           redrawAll();
           return;
         } catch (e) {}
       }
 
-      // Default camera: auto-center on Page 1 if notebook mode
-      const container = containerRef.current;
-      const w = container ? container.clientWidth : window.innerWidth;
-
-      if (modeRef.current === "notebook") {
-        const fitZoom = Math.min(1.0, Math.max(0.35, (w - 100) / PAGE_W));
-        cam.current = {
-          x: w / 2,
-          y: 36,
-          zoom: fitZoom,
-        };
-      } else {
-        cam.current = { x: w / 2, y: 100, zoom: 1 };
+      cam.current = { x: w / 2, y: 100, zoom: 1 };
+      if (hasValidSize && rect) {
+        lastContainerSizeRef.current = { width: rect.width, height: rect.height };
       }
+      cameraInitializedBoardIdRef.current = boardId;
       redrawAll();
     }, [boardId]);
 
@@ -3571,15 +3687,27 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
         handleInsertImageFile(file);
       },
       focusPage(pageIndex: number) {
-        const pRect = getPageRect(pageIndex);
+        const total = Math.max(1, countRef.current);
+        const targetPage = Math.max(1, Math.min(total, pageIndex));
+        const pRect = getPageRect(targetPage);
         const rect = getRect();
+        const zoom = cam.current.zoom;
+        const y =
+          pRect.h * zoom <= rect.height - 48
+            ? rect.height / 2 - (pRect.y + pRect.h / 2) * zoom
+            : 28 - pRect.y * zoom;
+
         cam.current = {
-          x: rect.width / 2 - (pRect.x + pRect.w / 2) * cam.current.zoom,
-          y: rect.height / 2 - (pRect.y + pRect.h / 2) * cam.current.zoom,
-          zoom: cam.current.zoom,
+          x: rect.width / 2 - (pRect.x + pRect.w / 2) * zoom,
+          y,
+          zoom,
         };
         clampCamera();
+        lastReportedPage.current = targetPage;
+        onCurrentPageChangeRef.current?.(targetPage);
+        saveLastViewedPage(targetPage);
         redrawAll();
+        debouncedSaveCam();
       },
       exportPng(): string | null {
         const bgCanvas = bgRef.current;
@@ -3640,6 +3768,25 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
           c.style.width = rect.width + "px";
           c.style.height = rect.height + "px";
         }
+
+        if (pendingNotebookCenterPageRef.current !== null) {
+          const p = pendingNotebookCenterPageRef.current;
+          centerNotebookOnPage(p, rect.width, rect.height);
+          saveLastViewedPage(p);
+          return;
+        }
+
+        const prev = lastContainerSizeRef.current;
+        if (prev && (prev.width !== rect.width || prev.height !== rect.height)) {
+          cam.current = {
+            x: cam.current.x + (rect.width - prev.width) / 2,
+            y: cam.current.y + (rect.height - prev.height) / 2,
+            zoom: cam.current.zoom,
+          };
+          clampCamera();
+        }
+        lastContainerSizeRef.current = { width: rect.width, height: rect.height };
+
         redrawAll();
       }
 
