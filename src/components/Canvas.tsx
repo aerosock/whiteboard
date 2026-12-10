@@ -21,6 +21,82 @@ function getDpr(): number {
   return Math.min(Math.max(window.devicePixelRatio || 1, 1), 2);
 }
 
+type TransformHandleId = "tl" | "tr" | "bl" | "br" | "n" | "s" | "e" | "w" | "rotate";
+
+interface SelectionFrame {
+  cx: number;
+  cy: number;
+  w: number;
+  h: number;
+  rotation: number;
+  isSingleImage: boolean;
+}
+
+type TransformSnapshot =
+  | {
+      id: string;
+      kind: "stroke";
+      worldPoints: number[][];
+      origSize: number;
+      page?: number;
+      origPageOx: number;
+      origPageOy: number;
+    }
+  | {
+      id: string;
+      kind: "image";
+      origWorldCx: number;
+      origWorldCy: number;
+      origW: number;
+      origH: number;
+      origRotation: number;
+      page?: number;
+      origPageOx: number;
+      origPageOy: number;
+    };
+
+function normalizeAngle(rad: number): number {
+  let a = rad;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+function getImageAABB(img: ImageElement, ox = 0, oy = 0): { x: number; y: number; w: number; h: number } {
+  const rot = img.rotation || 0;
+  if (Math.abs(rot) < 1e-6) {
+    return { x: ox + img.x, y: oy + img.y, w: img.width, h: img.height };
+  }
+  const hw = img.width / 2;
+  const hh = img.height / 2;
+  const cx = ox + img.x + hw;
+  const cy = oy + img.y + hh;
+  const c = Math.abs(Math.cos(rot));
+  const s = Math.abs(Math.sin(rot));
+  const bw = img.width * c + img.height * s;
+  const bh = img.width * s + img.height * c;
+  return { x: cx - bw / 2, y: cy - bh / 2, w: bw, h: bh };
+}
+
+function drawImageElement(
+  ctx: CanvasRenderingContext2D,
+  cached: HTMLImageElement,
+  img: ImageElement,
+) {
+  const rot = img.rotation || 0;
+  if (Math.abs(rot) < 1e-6) {
+    ctx.drawImage(cached, img.x, img.y, img.width, img.height);
+    return;
+  }
+  const cx = img.x + img.width / 2;
+  const cy = img.y + img.height / 2;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(rot);
+  ctx.drawImage(cached, -img.width / 2, -img.height / 2, img.width, img.height);
+  ctx.restore();
+}
+
 function oneEuroAlpha(dt: number, cutoffHz: number): number {
   const r = 2 * Math.PI * cutoffHz * dt;
   return r / (r + 1);
@@ -42,9 +118,24 @@ export interface ImageElement {
   y: number;
   width: number;
   height: number;
+  rotation?: number; // Clockwise radians around center
   createdAt?: number;
   page?: number;
 }
+
+type TransformHistoryItem =
+  | {
+      id: string;
+      kind: "stroke";
+      prev: { points: number[][]; size: number; page?: number };
+      next: { points: number[][]; size: number; page?: number };
+    }
+  | {
+      id: string;
+      kind: "image";
+      prev: { x: number; y: number; width: number; height: number; rotation: number; page?: number };
+      next: { x: number; y: number; width: number; height: number; rotation: number; page?: number };
+    };
 
 // Unified action history for complete undo/redo
 type HistoryAction =
@@ -64,6 +155,10 @@ type HistoryAction =
       id: string;
       prev: { x: number; y: number; width: number; height: number };
       next: { x: number; y: number; width: number; height: number };
+    }
+  | {
+      type: "transform";
+      items: TransformHistoryItem[];
     }
   | { type: "add_image"; image: ImageElement }
   | { type: "clear"; strokes: StrokeData[]; images: ImageElement[] };
@@ -382,14 +477,24 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
     // Selection & Manipulation state
     const selection = useRef<Set<string>>(new Set());
     const isDragging = useRef(false);
-    const isResizing = useRef(false);
     const isRubberBand = useRef(false);
-    const resizeCorner = useRef<string | null>(null);
     const dragLast = useRef({ x: 0, y: 0 });
     const rubberStart = useRef({ x: 0, y: 0 });
     const rubberEnd = useRef({ x: 0, y: 0 });
-    const resizeStart = useRef({ x: 0, y: 0 });
-    const resizeOrig = useRef({ x: 0, y: 0, w: 0, h: 0 });
+    const hoveredHandleRef = useRef<TransformHandleId | "move" | null>(null);
+    const activeTransformRef = useRef<{
+      mode: "scale" | "rotate";
+      handle: TransformHandleId;
+      origFrame: SelectionFrame;
+      currentFrame: SelectionFrame;
+      startPointerAngle: number;
+      deltaAngle: number;
+      snappedAngleDeg: number | null;
+      scaleX: number;
+      scaleY: number;
+      uniformScale: boolean;
+      snapshots: TransformSnapshot[];
+    } | null>(null);
 
     const moveSnapshots = useRef<
       {
@@ -1162,7 +1267,7 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
 
           for (const img of images.current) {
             const cached = imageCache.current.get(img.src);
-            if (cached) ctx.drawImage(cached, img.x, img.y, img.width, img.height);
+            if (cached) drawImageElement(ctx, cached, img);
           }
 
           for (const stroke of strokes.current) {
@@ -1272,7 +1377,7 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
         for (const img of images.current) {
           if (img.page === i) {
             const cached = imageCache.current.get(img.src);
-            if (cached) ctx.drawImage(cached, img.x, img.y, img.width, img.height);
+            if (cached) drawImageElement(ctx, cached, img);
           }
         }
 
@@ -1505,17 +1610,18 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
         }
         const img = images.current.find((i) => i.id === id);
         if (img) {
-          let ix = img.x;
-          let iy = img.y;
+          let ox = 0;
+          let oy = 0;
           if (modeRef.current === "notebook" && img.page) {
             const p = getPageRect(img.page);
-            ix += p.x;
-            iy += p.y;
+            ox = p.x;
+            oy = p.y;
           }
-          minX = Math.min(minX, ix);
-          minY = Math.min(minY, iy);
-          maxX = Math.max(maxX, ix + img.width);
-          maxY = Math.max(maxY, iy + img.height);
+          const bb = getImageAABB(img, ox, oy);
+          minX = Math.min(minX, bb.x);
+          minY = Math.min(minY, bb.y);
+          maxX = Math.max(maxX, bb.x + bb.w);
+          maxY = Math.max(maxY, bb.y + bb.h);
         }
       }
       if (minX === Infinity) return null;
@@ -1559,6 +1665,22 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       return null;
     }
 
+    function isPointInImage(img: ImageElement, lx: number, ly: number): boolean {
+      const cx = img.x + img.width / 2;
+      const cy = img.y + img.height / 2;
+      const dx = lx - cx;
+      const dy = ly - cy;
+      const rot = img.rotation || 0;
+      if (Math.abs(rot) < 1e-6) {
+        return Math.abs(dx) <= img.width / 2 && Math.abs(dy) <= img.height / 2;
+      }
+      const c = Math.cos(-rot);
+      const s = Math.sin(-rot);
+      const localX = dx * c - dy * s;
+      const localY = dx * s + dy * c;
+      return Math.abs(localX) <= img.width / 2 && Math.abs(localY) <= img.height / 2;
+    }
+
     function hitTestImage(wx: number, wy: number): string | null {
       if (modeRef.current === "notebook") {
         const page = getPageForWorldPoint(wx, wy);
@@ -1570,12 +1692,7 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
         for (let i = images.current.length - 1; i >= 0; i--) {
           const img = images.current[i];
           if (img.page !== page) continue;
-          if (
-            lx >= img.x &&
-            lx <= img.x + img.width &&
-            ly >= img.y &&
-            ly <= img.y + img.height
-          ) {
+          if (isPointInImage(img, lx, ly)) {
             return img.id;
           }
         }
@@ -1584,12 +1701,7 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
 
       for (let i = images.current.length - 1; i >= 0; i--) {
         const img = images.current[i];
-        if (
-          wx >= img.x &&
-          wx <= img.x + img.width &&
-          wy >= img.y &&
-          wy <= img.y + img.height
-        ) {
+        if (isPointInImage(img, wx, wy)) {
           return img.id;
         }
       }
@@ -1600,31 +1712,152 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       return hitTestImage(wx, wy) ?? hitTestStroke(wx, wy);
     }
 
-    function hitTestHandle(wx: number, wy: number): string | null {
-      if (selection.current.size !== 1) return null;
-      const id = Array.from(selection.current)[0];
-      const img = images.current.find((i) => i.id === id);
-      if (!img) return null;
+    function getSelectionFrame(): SelectionFrame | null {
+      if (activeTransformRef.current) {
+        return activeTransformRef.current.currentFrame;
+      }
+      if (selection.current.size === 0) return null;
 
-      let imgWorldX = img.x;
-      let imgWorldY = img.y;
-      if (modeRef.current === "notebook" && img.page) {
-        const pRect = getPageRect(img.page);
-        imgWorldX += pRect.x;
-        imgWorldY += pRect.y;
+      if (selection.current.size === 1) {
+        const id = Array.from(selection.current)[0];
+        const img = images.current.find((i) => i.id === id);
+        if (img) {
+          let ox = 0;
+          let oy = 0;
+          if (modeRef.current === "notebook" && img.page) {
+            const p = getPageRect(img.page);
+            ox = p.x;
+            oy = p.y;
+          }
+          return {
+            cx: ox + img.x + img.width / 2,
+            cy: oy + img.y + img.height / 2,
+            w: img.width,
+            h: img.height,
+            rotation: img.rotation || 0,
+            isSingleImage: true,
+          };
+        }
       }
 
-      const t = 10 / cam.current.zoom;
-      const corners = [
-        { id: "tl", x: imgWorldX, y: imgWorldY },
-        { id: "tr", x: imgWorldX + img.width, y: imgWorldY },
-        { id: "bl", x: imgWorldX, y: imgWorldY + img.height },
-        { id: "br", x: imgWorldX + img.width, y: imgWorldY + img.height },
+      const bbox = getSelectionBBox();
+      if (!bbox) return null;
+      const pad = 6 / cam.current.zoom;
+      const minSpan = 24 / cam.current.zoom;
+      return {
+        cx: bbox.x + bbox.w / 2,
+        cy: bbox.y + bbox.h / 2,
+        w: Math.max(bbox.w + pad * 2, minSpan),
+        h: Math.max(bbox.h + pad * 2, minSpan),
+        rotation: 0,
+        isSingleImage: false,
+      };
+    }
+
+    function localFramePointToWorld(frame: SelectionFrame, lx: number, ly: number): { x: number; y: number } {
+      const c = Math.cos(frame.rotation);
+      const s = Math.sin(frame.rotation);
+      return {
+        x: frame.cx + lx * c - ly * s,
+        y: frame.cy + lx * s + ly * c,
+      };
+    }
+
+    function worldPointToLocalFrame(frame: SelectionFrame, wx: number, wy: number): { x: number; y: number } {
+      const dx = wx - frame.cx;
+      const dy = wy - frame.cy;
+      const c = Math.cos(-frame.rotation);
+      const s = Math.sin(-frame.rotation);
+      return {
+        x: dx * c - dy * s,
+        y: dx * s + dy * c,
+      };
+    }
+
+    function getFrameHandlePositions(
+      frame: SelectionFrame,
+    ): { id: TransformHandleId; x: number; y: number; localX: number; localY: number }[] {
+      const hw = frame.w / 2;
+      const hh = frame.h / 2;
+      const rotOffset = 28 / cam.current.zoom;
+      const zoom = cam.current.zoom;
+
+      const specs: { id: TransformHandleId; lx: number; ly: number }[] = [
+        { id: "rotate", lx: 0, ly: -hh - rotOffset },
+        { id: "tl", lx: -hw, ly: -hh },
+        { id: "tr", lx: hw, ly: -hh },
+        { id: "bl", lx: -hw, ly: hh },
+        { id: "br", lx: hw, ly: hh },
       ];
-      for (const c of corners) {
-        if (Math.abs(wx - c.x) < t && Math.abs(wy - c.y) < t) return c.id;
+
+      if (frame.w * zoom >= 44) {
+        specs.push({ id: "n", lx: 0, ly: -hh }, { id: "s", lx: 0, ly: hh });
       }
-      return null;
+      if (frame.h * zoom >= 44) {
+        specs.push({ id: "w", lx: -hw, ly: 0 }, { id: "e", lx: hw, ly: 0 });
+      }
+
+      return specs.map((sp) => {
+        const wp = localFramePointToWorld(frame, sp.lx, sp.ly);
+        return { id: sp.id, x: wp.x, y: wp.y, localX: sp.lx, localY: sp.ly };
+      });
+    }
+
+    function hitTestHandle(wx: number, wy: number, pointerType?: string): TransformHandleId | null {
+      const frame = getSelectionFrame();
+      if (!frame) return null;
+
+      const r = (pointerType === "pen" ? 20 : 14) / cam.current.zoom;
+      const r2 = r * r;
+      const handles = getFrameHandlePositions(frame);
+
+      let bestId: TransformHandleId | null = null;
+      let bestDist2 = Infinity;
+
+      for (const h of handles) {
+        const dx = wx - h.x;
+        const dy = wy - h.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 <= r2) {
+          // Prioritize rotation knob first, then corners, then edges when close
+          if (h.id === "rotate") return "rotate";
+          if (d2 < bestDist2) {
+            bestDist2 = d2;
+            bestId = h.id;
+          }
+        }
+      }
+      return bestId;
+    }
+
+    function isPointInsideSelectionFrame(wx: number, wy: number): boolean {
+      const frame = getSelectionFrame();
+      if (!frame) return false;
+      const local = worldPointToLocalFrame(frame, wx, wy);
+      const pad = 4 / cam.current.zoom;
+      return Math.abs(local.x) <= frame.w / 2 + pad && Math.abs(local.y) <= frame.h / 2 + pad;
+    }
+
+    function getCursorForHandle(handle: TransformHandleId | "move" | null, rotation = 0): string {
+      if (!handle) return "default";
+      if (handle === "move") return "move";
+      if (handle === "rotate") return activeTransformRef.current ? "grabbing" : "grab";
+
+      const baseAngles: Record<Exclude<TransformHandleId, "rotate">, number> = {
+        e: 0,
+        w: 0,
+        br: 45,
+        tl: 45,
+        n: 90,
+        s: 90,
+        tr: 135,
+        bl: 135,
+      };
+      const deg = ((baseAngles[handle] + (rotation * 180) / Math.PI) % 180 + 180) % 180;
+      if (deg < 22.5 || deg >= 157.5) return "ew-resize";
+      if (deg < 67.5) return "nwse-resize";
+      if (deg < 112.5) return "ns-resize";
+      return "nesw-resize";
     }
 
     function elementsInRect(rx: number, ry: number, rw: number, rh: number) {
@@ -1648,7 +1881,8 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
 
           for (const img of images.current) {
             if (img.page !== pIdx) continue;
-            if (rectsOverlap(localRx, localRy, rw, rh, img.x, img.y, img.width, img.height)) {
+            const bb = getImageAABB(img);
+            if (rectsOverlap(localRx, localRy, rw, rh, bb.x, bb.y, bb.w, bb.h)) {
               ids.push(img.id);
             }
           }
@@ -1663,7 +1897,8 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
         }
       }
       for (const img of images.current) {
-        if (rectsOverlap(rx, ry, rw, rh, img.x, img.y, img.width, img.height)) {
+        const bb = getImageAABB(img);
+        if (rectsOverlap(rx, ry, rw, rh, bb.x, bb.y, bb.w, bb.h)) {
           ids.push(img.id);
         }
       }
@@ -1978,7 +2213,7 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
           for (const img of images.current) {
             if (img.page === i) {
               const cached = imageCache.current.get(img.src);
-              if (cached) ctx.drawImage(cached, img.x, img.y, img.width, img.height);
+              if (cached) drawImageElement(ctx, cached, img);
             }
           }
 
@@ -1993,16 +2228,17 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
         }
       } else {
         for (const img of images.current) {
+          const bb = getImageAABB(img);
           if (
-            img.x + img.width < viewL ||
-            img.x > viewR ||
-            img.y + img.height < viewT ||
-            img.y > viewB
+            bb.x + bb.w < viewL ||
+            bb.x > viewR ||
+            bb.y + bb.h < viewT ||
+            bb.y > viewB
           ) {
             continue;
           }
           const cached = imageCache.current.get(img.src);
-          if (cached) ctx.drawImage(cached, img.x, img.y, img.width, img.height);
+          if (cached) drawImageElement(ctx, cached, img);
         }
 
         for (const stroke of strokes.current) {
@@ -2133,42 +2369,195 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
         }
       }
 
-      // 2. Global Bounding Box
-      const bbox = getSelectionBBox();
-      if (bbox) {
-        ctx.strokeStyle = isDark ? "#a3a3a3" : "#525252";
-        ctx.lineWidth = 1.2 / c.zoom;
-        ctx.setLineDash([4 / c.zoom, 4 / c.zoom]);
-        ctx.strokeRect(bbox.x, bbox.y, bbox.w, bbox.h);
+      // 2. Oriented Selection Frame + Stylus-Friendly Scale & Rotate Handles
+      const frame = getSelectionFrame();
+      if (frame) {
+        const z = c.zoom;
+        const hw = frame.w / 2;
+        const hh = frame.h / 2;
+        const rotOffset = 28 / z;
+        const tr = activeTransformRef.current;
+        const hovered = tr ? tr.handle : hoveredHandleRef.current;
+        const accent = isDark ? "#60a5fa" : "#2563eb";
+        const knobFill = isDark ? "#18181b" : "#ffffff";
+        const knobStroke = isDark ? "#e4e4e7" : "#18181b";
+
+        ctx.save();
+        ctx.translate(frame.cx, frame.cy);
+        ctx.rotate(frame.rotation);
+
+        // Bounding frame border
+        ctx.strokeStyle = tr ? accent : isDark ? "#a3a3a3" : "#525252";
+        ctx.lineWidth = 1.25 / z;
+        if (tr) {
+          ctx.setLineDash([]);
+        } else {
+          ctx.setLineDash([4 / z, 4 / z]);
+        }
+        ctx.strokeRect(-hw, -hh, frame.w, frame.h);
         ctx.setLineDash([]);
 
-        // Resize handles for single image
-        if (selection.current.size === 1) {
-          const id = Array.from(selection.current)[0];
-          const img = images.current.find((i) => i.id === id);
-          if (img) {
-            let imgWorldX = img.x;
-            let imgWorldY = img.y;
-            if (modeRef.current === "notebook" && img.page) {
-              const p = getPageRect(img.page);
-              imgWorldX += p.x;
-              imgWorldY += p.y;
-            }
+        // Stem from top edge to rotation handle
+        ctx.beginPath();
+        ctx.moveTo(0, -hh);
+        ctx.lineTo(0, -hh - rotOffset);
+        ctx.strokeStyle = hovered === "rotate" ? accent : isDark ? "#a3a3a3" : "#525252";
+        ctx.lineWidth = 1.25 / z;
+        ctx.stroke();
 
-            const hs = 7 / c.zoom;
-            ctx.fillStyle = isDark ? "#171717" : "#ffffff";
-            ctx.strokeStyle = isDark ? "#ffffff" : "#171717";
-            ctx.lineWidth = 1.2 / c.zoom;
-            for (const corner of [
-              { x: imgWorldX, y: imgWorldY },
-              { x: imgWorldX + img.width, y: imgWorldY },
-              { x: imgWorldX, y: imgWorldY + img.height },
-              { x: imgWorldX + img.width, y: imgWorldY + img.height },
-            ]) {
-              ctx.fillRect(corner.x - hs / 2, corner.y - hs / 2, hs, hs);
-              ctx.strokeRect(corner.x - hs / 2, corner.y - hs / 2, hs, hs);
-            }
+        // While rotating, draw center pivot crosshair
+        if (tr?.mode === "rotate") {
+          const crossR = 6 / z;
+          ctx.beginPath();
+          ctx.moveTo(-crossR, 0);
+          ctx.lineTo(crossR, 0);
+          ctx.moveTo(0, -crossR);
+          ctx.lineTo(0, crossR);
+          ctx.strokeStyle = accent;
+          ctx.lineWidth = 1.25 / z;
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.setLineDash([3 / z, 3 / z]);
+          ctx.moveTo(0, 0);
+          ctx.lineTo(0, -hh - rotOffset);
+          ctx.strokeStyle = isDark ? "rgba(96, 165, 250, 0.45)" : "rgba(37, 99, 235, 0.4)";
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // Edge midpoint pill bars (visible when frame span >= 44px)
+        const pillThick = 4.5 / z;
+        const pillLen = 13 / z;
+        const edgeSpecs: { id: "n" | "s" | "e" | "w"; x: number; y: number; w: number; h: number }[] = [];
+        if (frame.w * z >= 44) {
+          edgeSpecs.push(
+            { id: "n", x: 0, y: -hh, w: pillLen, h: pillThick },
+            { id: "s", x: 0, y: hh, w: pillLen, h: pillThick },
+          );
+        }
+        if (frame.h * z >= 44) {
+          edgeSpecs.push(
+            { id: "w", x: -hw, y: 0, w: pillThick, h: pillLen },
+            { id: "e", x: hw, y: 0, w: pillThick, h: pillLen },
+          );
+        }
+
+        for (const edge of edgeSpecs) {
+          const isHot = hovered === edge.id;
+          ctx.fillStyle = isHot ? accent : knobFill;
+          ctx.strokeStyle = isHot ? accent : knobStroke;
+          ctx.lineWidth = 1.35 / z;
+          ctx.beginPath();
+          if (ctx.roundRect) {
+            ctx.roundRect(edge.x - edge.w / 2, edge.y - edge.h / 2, edge.w, edge.h, 2.5 / z);
+          } else {
+            ctx.rect(edge.x - edge.w / 2, edge.y - edge.h / 2, edge.w, edge.h);
           }
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        // Corner scale knobs (crisp stylus-sized circles)
+        for (const corner of [
+          { id: "tl" as const, x: -hw, y: -hh },
+          { id: "tr" as const, x: hw, y: -hh },
+          { id: "bl" as const, x: -hw, y: hh },
+          { id: "br" as const, x: hw, y: hh },
+        ]) {
+          const isHot = hovered === corner.id;
+          const cr = (isHot ? 7 : 5.75) / z;
+          ctx.beginPath();
+          ctx.arc(corner.x, corner.y, cr, 0, Math.PI * 2);
+          ctx.fillStyle = isHot ? accent : knobFill;
+          ctx.strokeStyle = isHot ? accent : knobStroke;
+          ctx.lineWidth = 1.5 / z;
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        // Top rotation knob with circular arrow vector glyph
+        {
+          const isHot = hovered === "rotate";
+          const ry = -hh - rotOffset;
+          const rr = (isHot ? 8.75 : 7.5) / z;
+          ctx.beginPath();
+          ctx.arc(0, ry, rr, 0, Math.PI * 2);
+          ctx.fillStyle = isHot ? accent : knobFill;
+          ctx.strokeStyle = isHot ? accent : knobStroke;
+          ctx.lineWidth = 1.5 / z;
+          ctx.fill();
+          ctx.stroke();
+
+          // Clean monochrome circular arrow icon inside rotation knob
+          const ir = 3.5 / z;
+          ctx.beginPath();
+          ctx.arc(0, ry, ir, -Math.PI * 0.75, Math.PI * 0.55);
+          ctx.strokeStyle = isHot ? "#ffffff" : knobStroke;
+          ctx.lineWidth = 1.35 / z;
+          ctx.stroke();
+
+          const arrowX = ir * Math.cos(-Math.PI * 0.75);
+          const arrowY = ry + ir * Math.sin(-Math.PI * 0.75);
+          ctx.beginPath();
+          ctx.moveTo(arrowX - 1.6 / z, arrowY + 1.8 / z);
+          ctx.lineTo(arrowX + 0.4 / z, arrowY - 1.4 / z);
+          ctx.lineTo(arrowX + 2.2 / z, arrowY + 0.9 / z);
+          ctx.stroke();
+        }
+
+        ctx.restore();
+
+        // Compact world-upright HUD badge while rotating or scaling
+        if (tr) {
+          let label = "";
+          let anchorWorld = { x: frame.cx, y: frame.cy };
+
+          if (tr.mode === "rotate") {
+            let deg = Math.round(((frame.rotation * 180) / Math.PI) % 360);
+            if (deg > 180) deg -= 360;
+            if (deg <= -180) deg += 360;
+            label = `${deg}°`;
+            anchorWorld = localFramePointToWorld(frame, 0, -hh - rotOffset - 22 / z);
+          } else {
+            const pctX = Math.round(tr.scaleX * 100);
+            const pctY = Math.round(tr.scaleY * 100);
+            label = tr.uniformScale ? `${pctX}%` : `${pctX}% × ${pctY}%`;
+            const activeHandlePos = getFrameHandlePositions(frame).find(
+              (h) => h.id === tr.handle,
+            );
+            anchorWorld = activeHandlePos
+              ? { x: activeHandlePos.x, y: activeHandlePos.y - 22 / z }
+              : { x: frame.cx, y: frame.cy };
+          }
+
+          ctx.save();
+          const fontPx = 11 / z;
+          ctx.font = `600 ${fontPx}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+          const metrics = ctx.measureText(label);
+          const padX = 7 / z;
+          const badgeH = 20 / z;
+          const badgeW = metrics.width + padX * 2;
+          const bx = anchorWorld.x - badgeW / 2;
+          const by = anchorWorld.y - badgeH / 2;
+
+          ctx.fillStyle = isDark ? "#18181b" : "#ffffff";
+          ctx.strokeStyle = isDark ? "rgba(255,255,255,0.16)" : "rgba(0,0,0,0.14)";
+          ctx.lineWidth = 1 / z;
+          ctx.beginPath();
+          if (ctx.roundRect) {
+            ctx.roundRect(bx, by, badgeW, badgeH, 5 / z);
+          } else {
+            ctx.rect(bx, by, badgeW, badgeH);
+          }
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = isDark ? "#f4f4f5" : "#18181b";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(label, anchorWorld.x, anchorWorld.y + 0.5 / z);
+          ctx.restore();
         }
       }
 
@@ -2441,6 +2830,370 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       moveSnapshots.current = [];
     }
 
+    function beginSelectionTransform(
+      handle: TransformHandleId,
+      world: { x: number; y: number },
+    ) {
+      const origFrame = getSelectionFrame();
+      if (!origFrame) return;
+
+      const snapshots: TransformSnapshot[] = [];
+      for (const id of selection.current) {
+        const stroke = strokes.current.find((s) => s.id === id);
+        if (stroke) {
+          let ox = 0;
+          let oy = 0;
+          if (modeRef.current === "notebook" && stroke.page) {
+            const pRect = getPageRect(stroke.page);
+            ox = pRect.x;
+            oy = pRect.y;
+          }
+          snapshots.push({
+            id: stroke.id,
+            kind: "stroke",
+            worldPoints: stroke.points.map((pt) => [pt[0] + ox, pt[1] + oy, pt[2]]),
+            origSize: stroke.size,
+            page: stroke.page,
+            origPageOx: ox,
+            origPageOy: oy,
+          });
+          continue;
+        }
+        const img = images.current.find((i) => i.id === id);
+        if (img) {
+          let ox = 0;
+          let oy = 0;
+          if (modeRef.current === "notebook" && img.page) {
+            const pRect = getPageRect(img.page);
+            ox = pRect.x;
+            oy = pRect.y;
+          }
+          snapshots.push({
+            id: img.id,
+            kind: "image",
+            origWorldCx: ox + img.x + img.width / 2,
+            origWorldCy: oy + img.y + img.height / 2,
+            origW: img.width,
+            origH: img.height,
+            origRotation: img.rotation || 0,
+            page: img.page,
+            origPageOx: ox,
+            origPageOy: oy,
+          });
+        }
+      }
+
+      if (snapshots.length === 0) return;
+
+      activeTransformRef.current = {
+        mode: handle === "rotate" ? "rotate" : "scale",
+        handle,
+        origFrame: { ...origFrame },
+        currentFrame: { ...origFrame },
+        startPointerAngle: Math.atan2(world.y - origFrame.cy, world.x - origFrame.cx),
+        deltaAngle: 0,
+        snappedAngleDeg: null,
+        scaleX: 1,
+        scaleY: 1,
+        uniformScale: true,
+        snapshots,
+      };
+      hoveredHandleRef.current = handle;
+      syncNativeCursor();
+      drawSelectionOverlay();
+    }
+
+    function updateSelectionTransform(
+      world: { x: number; y: number },
+      modifiers: { shiftKey: boolean; altKey: boolean },
+    ) {
+      const tr = activeTransformRef.current;
+      if (!tr) return;
+      const { origFrame, snapshots } = tr;
+
+      if (tr.mode === "rotate") {
+        const rawDelta = normalizeAngle(
+          Math.atan2(world.y - origFrame.cy, world.x - origFrame.cx) - tr.startPointerAngle,
+        );
+        let totalRot = origFrame.rotation + rawDelta;
+        let snappedAngleDeg: number | null = null;
+
+        if (modifiers.shiftKey) {
+          const step = Math.PI / 12; // 15 deg
+          totalRot = Math.round(totalRot / step) * step;
+          snappedAngleDeg = Math.round((totalRot * 180) / Math.PI);
+        } else if (!modifiers.altKey) {
+          const step = Math.PI / 4; // 45 deg magnetic snap
+          const nearest = Math.round(totalRot / step) * step;
+          if (Math.abs(normalizeAngle(totalRot - nearest)) <= (4 * Math.PI) / 180) {
+            totalRot = nearest;
+            snappedAngleDeg = Math.round((nearest * 180) / Math.PI);
+          }
+        }
+
+        const dAngle = normalizeAngle(totalRot - origFrame.rotation);
+        const cosA = Math.cos(dAngle);
+        const sinA = Math.sin(dAngle);
+
+        for (const snap of snapshots) {
+          if (snap.kind === "stroke") {
+            const stroke = strokes.current.find((s) => s.id === snap.id);
+            if (!stroke) continue;
+            stroke.points = snap.worldPoints.map((pt) => {
+              const dx = pt[0] - origFrame.cx;
+              const dy = pt[1] - origFrame.cy;
+              const wx = origFrame.cx + dx * cosA - dy * sinA;
+              const wy = origFrame.cy + dx * sinA + dy * cosA;
+              return [wx - snap.origPageOx, wy - snap.origPageOy, pt[2]];
+            });
+            strokePathCache.current.delete(stroke.id);
+            strokeBBoxCache.current.delete(stroke.id);
+          } else {
+            const img = images.current.find((i) => i.id === snap.id);
+            if (!img) continue;
+            const dx = snap.origWorldCx - origFrame.cx;
+            const dy = snap.origWorldCy - origFrame.cy;
+            const cx = origFrame.cx + dx * cosA - dy * sinA;
+            const cy = origFrame.cy + dx * sinA + dy * cosA;
+            img.width = snap.origW;
+            img.height = snap.origH;
+            img.x = cx - snap.origPageOx - img.width / 2;
+            img.y = cy - snap.origPageOy - img.height / 2;
+            img.rotation = snap.origRotation + dAngle;
+          }
+        }
+
+        tr.deltaAngle = dAngle;
+        tr.snappedAngleDeg = snappedAngleDeg;
+        tr.currentFrame = {
+          ...origFrame,
+          rotation: origFrame.rotation + dAngle,
+        };
+      } else {
+        const ptrLocal = worldPointToLocalFrame(origFrame, world.x, world.y);
+        const hw = origFrame.w / 2;
+        const hh = origFrame.h / 2;
+        const handle = tr.handle;
+
+        const hx =
+          handle === "tl" || handle === "bl" || handle === "w"
+            ? -hw
+            : handle === "tr" || handle === "br" || handle === "e"
+              ? hw
+              : 0;
+        const hy =
+          handle === "tl" || handle === "tr" || handle === "n"
+            ? -hh
+            : handle === "bl" || handle === "br" || handle === "s"
+              ? hh
+              : 0;
+
+        const ax = modifiers.altKey ? 0 : -hx;
+        const ay = modifiers.altKey ? 0 : -hy;
+        const diagX = hx - ax;
+        const diagY = hy - ay;
+        const minSpan = Math.max(8, 12 / cam.current.zoom);
+        const minSx = minSpan / Math.max(1e-3, origFrame.w);
+        const minSy = minSpan / Math.max(1e-3, origFrame.h);
+
+        let scaleX = 1;
+        let scaleY = 1;
+        let uniformScale = false;
+
+        const isCorner =
+          handle === "tl" || handle === "tr" || handle === "bl" || handle === "br";
+
+        if (isCorner) {
+          if (!modifiers.shiftKey) {
+            const lenSq = diagX * diagX + diagY * diagY;
+            const proj =
+              ((ptrLocal.x - ax) * diagX + (ptrLocal.y - ay) * diagY) /
+              Math.max(1e-6, lenSq);
+            const clamped = Math.max(Math.max(minSx, minSy), Math.min(20, proj));
+            scaleX = clamped;
+            scaleY = clamped;
+            uniformScale = true;
+          } else {
+            const rawSx = (ptrLocal.x - ax) / (Math.abs(diagX) > 1e-6 ? diagX : 1);
+            const rawSy = (ptrLocal.y - ay) / (Math.abs(diagY) > 1e-6 ? diagY : 1);
+            scaleX = Math.max(minSx, Math.min(20, rawSx));
+            scaleY = Math.max(minSy, Math.min(20, rawSy));
+          }
+        } else if (handle === "n" || handle === "s") {
+          const rawSy = (ptrLocal.y - ay) / (Math.abs(diagY) > 1e-6 ? diagY : 1);
+          scaleY = Math.max(minSy, Math.min(20, rawSy));
+        } else if (handle === "e" || handle === "w") {
+          const rawSx = (ptrLocal.x - ax) / (Math.abs(diagX) > 1e-6 ? diagX : 1);
+          scaleX = Math.max(minSx, Math.min(20, rawSx));
+        }
+
+        const scaleWorldPoint = (wx: number, wy: number): { x: number; y: number } => {
+          const lp = worldPointToLocalFrame(origFrame, wx, wy);
+          return localFramePointToWorld(
+            origFrame,
+            ax + (lp.x - ax) * scaleX,
+            ay + (lp.y - ay) * scaleY,
+          );
+        };
+
+        for (const snap of snapshots) {
+          if (snap.kind === "stroke") {
+            const stroke = strokes.current.find((s) => s.id === snap.id);
+            if (!stroke) continue;
+            stroke.points = snap.worldPoints.map((pt) => {
+              const wp = scaleWorldPoint(pt[0], pt[1]);
+              return [wp.x - snap.origPageOx, wp.y - snap.origPageOy, pt[2]];
+            });
+            stroke.size = uniformScale
+              ? Math.max(0.75, Math.min(64, snap.origSize * scaleX))
+              : snap.origSize;
+            strokePathCache.current.delete(stroke.id);
+            strokeBBoxCache.current.delete(stroke.id);
+          } else {
+            const img = images.current.find((i) => i.id === snap.id);
+            if (!img) continue;
+            const wp = scaleWorldPoint(snap.origWorldCx, snap.origWorldCy);
+            const relRot = snap.origRotation - origFrame.rotation;
+            const cR = Math.cos(relRot);
+            const sR = Math.sin(relRot);
+            const wFactor = Math.hypot(scaleX * cR, scaleY * sR);
+            const hFactor = Math.hypot(scaleX * sR, scaleY * cR);
+            img.width = Math.max(8, snap.origW * wFactor);
+            img.height = Math.max(8, snap.origH * hFactor);
+            img.x = wp.x - snap.origPageOx - img.width / 2;
+            img.y = wp.y - snap.origPageOy - img.height / 2;
+            img.rotation = snap.origRotation;
+          }
+        }
+
+        const newCenterWorld = localFramePointToWorld(
+          origFrame,
+          ax * (1 - scaleX),
+          ay * (1 - scaleY),
+        );
+        tr.scaleX = scaleX;
+        tr.scaleY = scaleY;
+        tr.uniformScale = uniformScale;
+        tr.currentFrame = {
+          ...origFrame,
+          cx: newCenterWorld.x,
+          cy: newCenterWorld.y,
+          w: origFrame.w * scaleX,
+          h: origFrame.h * scaleY,
+        };
+      }
+
+      redrawMain();
+      drawSelectionOverlay();
+    }
+
+    function commitSelectionTransform() {
+      const tr = activeTransformRef.current;
+      if (!tr) return;
+
+      const items: TransformHistoryItem[] = [];
+      for (const snap of tr.snapshots) {
+        if (snap.kind === "stroke") {
+          const stroke = strokes.current.find((s) => s.id === snap.id);
+          if (!stroke) continue;
+          const prevPoints = snap.worldPoints.map((pt) => [
+            pt[0] - snap.origPageOx,
+            pt[1] - snap.origPageOy,
+            pt[2],
+          ]);
+
+          if (modeRef.current === "notebook" && stroke.points.length > 0 && stroke.page) {
+            const oldPageRect = getPageRect(stroke.page);
+            let sumX = 0;
+            let sumY = 0;
+            for (const pt of stroke.points) {
+              sumX += pt[0];
+              sumY += pt[1];
+            }
+            const midWx = sumX / stroke.points.length + oldPageRect.x;
+            const midWy = sumY / stroke.points.length + oldPageRect.y;
+            const targetPage = getPageForWorldPoint(midWx, midWy);
+            if (targetPage && targetPage !== stroke.page) {
+              const targetRect = getPageRect(targetPage);
+              stroke.points = stroke.points.map((pt) => [
+                pt[0] + oldPageRect.x - targetRect.x,
+                pt[1] + oldPageRect.y - targetRect.y,
+                pt[2],
+              ]);
+              stroke.page = targetPage;
+              strokePathCache.current.delete(stroke.id);
+              strokeBBoxCache.current.delete(stroke.id);
+            }
+          }
+
+          items.push({
+            id: stroke.id,
+            kind: "stroke",
+            prev: {
+              points: prevPoints,
+              size: snap.origSize,
+              page: snap.page,
+            },
+            next: {
+              points: stroke.points.map((pt) => [...pt]),
+              size: stroke.size,
+              page: stroke.page,
+            },
+          });
+        } else {
+          const img = images.current.find((i) => i.id === snap.id);
+          if (!img) continue;
+          const prevX = snap.origWorldCx - snap.origPageOx - snap.origW / 2;
+          const prevY = snap.origWorldCy - snap.origPageOy - snap.origH / 2;
+
+          if (modeRef.current === "notebook" && img.page) {
+            const oldPageRect = getPageRect(img.page);
+            const currentWorldX = img.x + oldPageRect.x + img.width / 2;
+            const currentWorldY = img.y + oldPageRect.y + img.height / 2;
+            const targetPage = getPageForWorldPoint(currentWorldX, currentWorldY);
+            if (targetPage && targetPage !== img.page) {
+              const targetRect = getPageRect(targetPage);
+              img.x = img.x + oldPageRect.x - targetRect.x;
+              img.y = img.y + oldPageRect.y - targetRect.y;
+              img.page = targetPage;
+            }
+          }
+
+          items.push({
+            id: img.id,
+            kind: "image",
+            prev: {
+              x: prevX,
+              y: prevY,
+              width: snap.origW,
+              height: snap.origH,
+              rotation: snap.origRotation,
+              page: snap.page,
+            },
+            next: {
+              x: img.x,
+              y: img.y,
+              width: img.width,
+              height: img.height,
+              rotation: img.rotation || 0,
+              page: img.page,
+            },
+          });
+        }
+      }
+
+      activeTransformRef.current = null;
+      if (items.length > 0) {
+        undoStack.current.push({ type: "transform", items });
+        redoStack.current = [];
+        persistLocalData();
+        scheduleThumbnailUpdate();
+      }
+      syncNativeCursor();
+      redrawMain();
+      drawSelectionOverlay();
+    }
+
     function initStabilizer(px: number, py: number, ts: number) {
       stabilizerRef.current = { x: px, y: py, dx: 0, dy: 0, lastTs: ts };
     }
@@ -2544,6 +3297,27 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       return performance.now() - lastPenTimeRef.current < PALM_COOLDOWN_MS;
     }
 
+    function updateSelectionHoverFeedback(clientX: number, clientY: number, pointerType: string) {
+      if (toolRef.current !== "select" || selection.current.size === 0 || activePointerIdRef.current !== null) {
+        if (hoveredHandleRef.current !== null) {
+          hoveredHandleRef.current = null;
+          syncNativeCursor();
+          if (selection.current.size > 0) drawSelectionOverlay();
+        }
+        return;
+      }
+      const rect = getRect();
+      const world = screenToWorld(clientX - rect.left, clientY - rect.top);
+      const hit = hitTestHandle(world.x, world.y, pointerType);
+      const nextHover: TransformHandleId | "move" | null =
+        hit ?? (isPointInsideSelectionFrame(world.x, world.y) ? "move" : null);
+      if (hoveredHandleRef.current !== nextHover) {
+        hoveredHandleRef.current = nextHover;
+        syncNativeCursor();
+        drawSelectionOverlay();
+      }
+    }
+
     function syncNativeCursor(effectiveAction: StylusButtonAction | null = tempPenActionRef.current) {
       if (!drawRef.current) return;
       if (isPanning.current || effectiveAction === "pan") {
@@ -2555,6 +3329,26 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
         return;
       }
       if ((toolRef.current === "select" || effectiveAction === "select") && effectiveAction !== "eraser") {
+        if (isDragging.current) {
+          drawRef.current.style.cursor = "grabbing";
+          return;
+        }
+        const activeTr = activeTransformRef.current;
+        if (activeTr) {
+          drawRef.current.style.cursor = getCursorForHandle(
+            activeTr.handle,
+            activeTr.currentFrame.rotation,
+          );
+          return;
+        }
+        if (selection.current.size > 0 && hoveredHandleRef.current) {
+          const frame = getSelectionFrame();
+          drawRef.current.style.cursor = getCursorForHandle(
+            hoveredHandleRef.current,
+            frame?.rotation || 0,
+          );
+          return;
+        }
         drawRef.current.style.cursor = "default";
         return;
       }
@@ -2766,8 +3560,9 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
       isDrawing.current = false;
       isPanning.current = false;
       isDragging.current = false;
-      isResizing.current = false;
       isRubberBand.current = false;
+      activeTransformRef.current = null;
+      hoveredHandleRef.current = null;
       tempPenActionRef.current = null;
       activePointerIdRef.current = null;
       activePointerTypeRef.current = null;
@@ -3003,14 +3798,9 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
         activePointerTypeRef.current = e.pointerType;
         safeSetPointerCapture(e.target, e.pointerId);
 
-        const handle = hitTestHandle(world.x, world.y);
+        const handle = hitTestHandle(world.x, world.y, e.pointerType);
         if (handle) {
-          isResizing.current = true;
-          resizeCorner.current = handle;
-          resizeStart.current = { x: world.x, y: world.y };
-          const id = Array.from(selection.current)[0];
-          const img = images.current.find((i) => i.id === id)!;
-          resizeOrig.current = { x: img.x, y: img.y, w: img.width, h: img.height };
+          beginSelectionTransform(handle, world);
           return;
         }
 
@@ -3041,6 +3831,23 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
             const im = images.current.find((img) => img.id === id)!;
             return { id, kind: "image" as const, prev: { x: im.x, y: im.y } };
           });
+          syncNativeCursor();
+          return;
+        }
+
+        // Allow dragging anywhere inside the active selection box without hitting a thin stroke
+        if (!e.shiftKey && selection.current.size > 0 && isPointInsideSelectionFrame(world.x, world.y)) {
+          isDragging.current = true;
+          dragLast.current = { x: world.x, y: world.y };
+          moveSnapshots.current = Array.from(selection.current).map((id) => {
+            const s = strokes.current.find((str) => str.id === id);
+            if (s) {
+              return { id, kind: "stroke" as const, prev: s.points.map((p) => [...p]) };
+            }
+            const im = images.current.find((img) => img.id === id)!;
+            return { id, kind: "image" as const, prev: { x: im.x, y: im.y } };
+          });
+          syncNativeCursor();
           return;
         }
 
@@ -3104,6 +3911,7 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
         }
         updateBrushCursor(e.clientX, e.clientY, "pen", resolvePenButtonAction(e));
         if (activePointerIdRef.current !== e.pointerId) {
+          updateSelectionHoverFeedback(e.clientX, e.clientY, "pen");
           return;
         }
         if (tempPenActionRef.current === "eraser" && isDrawing.current) {
@@ -3141,6 +3949,9 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
           }
         }
         if (activePointerIdRef.current !== e.pointerId) {
+          if (!isSyntheticMouseAfterTouch(e)) {
+            updateSelectionHoverFeedback(e.clientX, e.clientY, e.pointerType);
+          }
           return;
         }
       } else {
@@ -3154,6 +3965,9 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
           );
         }
         if (activePointerIdRef.current !== e.pointerId) {
+          if (!isSyntheticMouseAfterTouch(e)) {
+            updateSelectionHoverFeedback(e.clientX, e.clientY, e.pointerType);
+          }
           return;
         }
         if (tempPenActionRef.current === "eraser" && isDrawing.current) {
@@ -3186,47 +4000,8 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
         return;
       }
 
-      if (isResizing.current) {
-        const id = Array.from(selection.current)[0];
-        const img = images.current.find((i) => i.id === id);
-        if (img) {
-          const dx = world.x - resizeStart.current.x;
-          const dy = world.y - resizeStart.current.y;
-          const o = resizeOrig.current;
-
-          switch (resizeCorner.current) {
-            case "br": {
-              img.width = Math.max(20, o.w + dx);
-              img.height = Math.max(20, o.h + dy);
-              break;
-            }
-            case "bl": {
-              const nw = Math.max(20, o.w - dx);
-              img.x = o.x + o.w - nw;
-              img.width = nw;
-              img.height = Math.max(20, o.h + dy);
-              break;
-            }
-            case "tr": {
-              const nh = Math.max(20, o.h - dy);
-              img.y = o.y + o.h - nh;
-              img.width = Math.max(20, o.w + dx);
-              img.height = nh;
-              break;
-            }
-            case "tl": {
-              const nw = Math.max(20, o.w - dx);
-              const nh = Math.max(20, o.h - dy);
-              img.x = o.x + o.w - nw;
-              img.y = o.y + o.h - nh;
-              img.width = nw;
-              img.height = nh;
-              break;
-            }
-          }
-          redrawMain();
-          drawSelectionOverlay();
-        }
+      if (activeTransformRef.current) {
+        updateSelectionTransform(world, { shiftKey: e.shiftKey, altKey: e.altKey });
         return;
       }
 
@@ -3395,27 +4170,13 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
         isDragging.current = false;
         clearActivePointer();
         commitSelectionMove();
+        syncNativeCursor();
         return;
       }
 
-      if (isResizing.current) {
-        isResizing.current = false;
-        resizeCorner.current = null;
+      if (activeTransformRef.current) {
         clearActivePointer();
-        const id = Array.from(selection.current)[0];
-        const img = images.current.find((i) => i.id === id);
-        if (img) {
-          const o = resizeOrig.current;
-          undoStack.current.push({
-            type: "resize_image",
-            id: img.id,
-            prev: { x: o.x, y: o.y, width: o.w, height: o.h },
-            next: { x: img.x, y: img.y, width: img.width, height: img.height },
-          });
-          redoStack.current = [];
-          persistLocalData();
-          scheduleThumbnailUpdate(img.page);
-        }
+        commitSelectionTransform();
         return;
       }
 
@@ -3571,6 +4332,29 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
           }
           break;
         }
+        case "transform": {
+          for (const item of action.items) {
+            if (item.kind === "stroke") {
+              const s = strokes.current.find((str) => str.id === item.id);
+              if (s) {
+                s.points = item.prev.points.map((p) => [...p]);
+                s.size = item.prev.size;
+                s.page = item.prev.page;
+              }
+            } else {
+              const im = images.current.find((img) => img.id === item.id);
+              if (im) {
+                im.x = item.prev.x;
+                im.y = item.prev.y;
+                im.width = item.prev.width;
+                im.height = item.prev.height;
+                im.rotation = item.prev.rotation;
+                im.page = item.prev.page;
+              }
+            }
+          }
+          break;
+        }
         case "clear": {
           strokes.current = [...action.strokes];
           images.current = [...action.images];
@@ -3633,6 +4417,29 @@ const Canvas = forwardRef<CanvasHandle, CanvasProps>(
             im.y = action.next.y;
             im.width = action.next.width;
             im.height = action.next.height;
+          }
+          break;
+        }
+        case "transform": {
+          for (const item of action.items) {
+            if (item.kind === "stroke") {
+              const s = strokes.current.find((str) => str.id === item.id);
+              if (s) {
+                s.points = item.next.points.map((p) => [...p]);
+                s.size = item.next.size;
+                s.page = item.next.page;
+              }
+            } else {
+              const im = images.current.find((img) => img.id === item.id);
+              if (im) {
+                im.x = item.next.x;
+                im.y = item.next.y;
+                im.width = item.next.width;
+                im.height = item.next.height;
+                im.rotation = item.next.rotation;
+                im.page = item.next.page;
+              }
+            }
           }
           break;
         }

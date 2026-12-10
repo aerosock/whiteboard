@@ -437,21 +437,26 @@ async function drawElementsOnPage(
   const scaleY = visH / canvasSpanH;
   const strokeScale = (scaleX + scaleY) / 2;
 
-  // Draw pasted/imported images beneath ink
+  // Draw pasted/imported images beneath ink (supporting arbitrary image rotation)
   for (const img of pageImages) {
     try {
       const embedded = await embedImageFromDataUrl(pdfDoc, img.src, imageCache);
-      const vx = (img.x - originX) * scaleX;
-      const vy = (img.y - originY) * scaleY;
       const vw = img.width * scaleX;
       const vh = img.height * scaleY;
-      const anchor = visualToPdfPoint(vx, vy + vh, box, angle);
+      const rotRad = img.rotation || 0;
+      const vcx = (img.x + img.width / 2 - originX) * scaleX;
+      const vcy = (img.y + img.height / 2 - originY) * scaleY;
+      const cosR = Math.cos(rotRad);
+      const sinR = Math.sin(rotRad);
+      const blVx = vcx + (-vw / 2) * cosR - (vh / 2) * sinR;
+      const blVy = vcy + (-vw / 2) * sinR + (vh / 2) * cosR;
+      const anchor = visualToPdfPoint(blVx, blVy, box, angle);
       page.drawImage(embedded, {
         x: anchor.x,
         y: anchor.y,
         width: vw,
         height: vh,
-        rotate: degrees(angle),
+        rotate: degrees(angle - (rotRad * 180) / Math.PI),
       });
     } catch (err) {
       console.warn("Skipping unembeddable image during PDF export:", err);
